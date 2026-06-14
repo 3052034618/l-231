@@ -238,46 +238,7 @@ export const useDataStore = create<DataState>()(
         const state = get();
         const allocNow = new Date();
 
-        let updatedDorms = [...state.dormitories];
-        let updatedAllocations = [...state.allocationResults];
-
-        const existingConfirmed = state.allocationResults.find(
-          (a) => a.studentId === studentId && a.status === 'confirmed'
-        );
-
-        if (existingConfirmed) {
-          updatedDorms = updatedDorms.map((d) => {
-            if (
-              d.buildingName === existingConfirmed.buildingName &&
-              d.roomNumber === existingConfirmed.roomNumber
-            ) {
-              return {
-                ...d,
-                occupiedBeds: Math.max(0, d.occupiedBeds - 1),
-                beds: d.beds.map((b) =>
-                  b.id === existingConfirmed.bedId
-                    ? {
-                        ...b,
-                        isOccupied: false,
-                        isLocked: false,
-                        studentId: undefined,
-                        studentName: undefined,
-                        checkInDate: undefined,
-                        lockExpireTime: undefined,
-                      }
-                    : b
-                ),
-              };
-            }
-            return d;
-          });
-
-          updatedAllocations = updatedAllocations.map((a) =>
-            a.id === existingConfirmed.id ? { ...a, status: 'cancelled' } : a
-          );
-        }
-
-        const availableDorms = updatedDorms.filter((d) => {
+        const availableDorms = state.dormitories.filter((d) => {
           if (d.occupiedBeds >= d.bedCount) return false;
           return d.beds.some(
             (b) =>
@@ -320,7 +281,7 @@ export const useDataStore = create<DataState>()(
           createTime: allocNow.toISOString(),
         };
 
-        const finalDorms = updatedDorms.map((d) =>
+        const finalDorms = state.dormitories.map((d) =>
           d.id === targetDorm.id
             ? {
                 ...d,
@@ -332,7 +293,7 @@ export const useDataStore = create<DataState>()(
         );
 
         set({
-          allocationResults: [...updatedAllocations, allocation],
+          allocationResults: [...state.allocationResults, allocation],
           dormitories: finalDorms,
         });
 
@@ -345,13 +306,55 @@ export const useDataStore = create<DataState>()(
           if (!allocation) return state;
 
           const now = new Date();
+
+          let dormitoriesWithOldReleased = state.dormitories;
+          let allocationsWithOldCancelled = state.allocationResults;
+
+          const otherConfirmed = state.allocationResults.filter(
+            (a) =>
+              a.studentId === allocation.studentId &&
+              a.status === 'confirmed' &&
+              a.id !== allocationId
+          );
+
+          otherConfirmed.forEach((oldAlloc) => {
+            dormitoriesWithOldReleased = dormitoriesWithOldReleased.map((d) => {
+              if (
+                d.buildingName === oldAlloc.buildingName &&
+                d.roomNumber === oldAlloc.roomNumber
+              ) {
+                return {
+                  ...d,
+                  occupiedBeds: Math.max(0, d.occupiedBeds - 1),
+                  beds: d.beds.map((b) =>
+                    b.id === oldAlloc.bedId
+                      ? {
+                          ...b,
+                          isOccupied: false,
+                          isLocked: false,
+                          studentId: undefined,
+                          studentName: undefined,
+                          checkInDate: undefined,
+                          lockExpireTime: undefined,
+                        }
+                      : b
+                  ),
+                };
+              }
+              return d;
+            });
+            allocationsWithOldCancelled = allocationsWithOldCancelled.map((a) =>
+              a.id === oldAlloc.id ? { ...a, status: 'cancelled' } : a
+            );
+          });
+
           return {
-            allocationResults: state.allocationResults.map((a) =>
+            allocationResults: allocationsWithOldCancelled.map((a) =>
               a.id === allocationId
                 ? { ...a, status: 'confirmed', confirmTime: now.toISOString() }
                 : a
             ),
-            dormitories: state.dormitories.map((d) =>
+            dormitories: dormitoriesWithOldReleased.map((d) =>
               d.buildingName === allocation.buildingName &&
               d.roomNumber === allocation.roomNumber
                 ? {

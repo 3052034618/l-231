@@ -87,16 +87,30 @@ export default function CheckoutPage() {
     if (!currentUser) return null;
     const sid = currentUser.studentId || currentUser.id;
 
-    const activeAllocation = allocationResults
-      .filter(a => a.studentId === sid && a.status === 'confirmed')
-      .sort((a, b) => new Date(b.createTime).getTime() - new Date(a.createTime).getTime())[0];
-    if (!activeAllocation) return null;
+    const completedCheckouts = checkoutApps
+      .filter((c) => c.studentId === sid && c.status === 'completed')
+      .sort((a, b) => new Date(b.applyDate).getTime() - new Date(a.applyDate).getTime());
+    const latestCheckout = completedCheckouts[0];
+    const latestCheckoutTime = latestCheckout ? new Date(latestCheckout.applyDate).getTime() : 0;
 
-    return {
-      building: activeAllocation.buildingName,
-      roomNumber: activeAllocation.roomNumber,
-    };
-  }, [currentUser, allocationResults]);
+    const confirmedAllocations = allocationResults
+      .filter((a) => a.studentId === sid && a.status === 'confirmed')
+      .sort((a, b) => new Date(b.createTime).getTime() - new Date(a.createTime).getTime());
+    const latestAllocation = confirmedAllocations[0];
+
+    if (latestAllocation) {
+      const allocTime = new Date(latestAllocation.createTime).getTime();
+      if (allocTime > latestCheckoutTime) {
+        return {
+          building: latestAllocation.buildingName,
+          roomNumber: latestAllocation.roomNumber,
+        };
+      }
+      return null;
+    }
+
+    return null;
+  }, [currentUser, allocationResults, checkoutApps]);
 
   const myApplications = useMemo(() => {
     if (!currentUser) return [];
@@ -288,8 +302,21 @@ export default function CheckoutPage() {
           <div className="py-8 text-center space-y-4">
             <Building className="mx-auto h-12 w-12 text-gray-300" />
             <div>
-              <p className="text-lg font-semibold text-gray-700 dark:text-gray-300">尚未分配寝室，无法申请退宿</p>
-              <p className="mt-2 text-sm text-gray-500">请先完成宿舍分配</p>
+              {allocationResults.some(
+                (a) =>
+                  (a.studentId === (currentUser?.studentId || currentUser?.id)) &&
+                  a.status === 'confirmed'
+              ) ? (
+                <>
+                  <p className="text-lg font-semibold text-gray-700 dark:text-gray-300">您已完成退宿流程</p>
+                  <p className="mt-2 text-sm text-gray-500">重新分配宿舍并确认后可再次申请</p>
+                </>
+              ) : (
+                <>
+                  <p className="text-lg font-semibold text-gray-700 dark:text-gray-300">尚未分配寝室，无法申请退宿</p>
+                  <p className="mt-2 text-sm text-gray-500">请先完成宿舍分配</p>
+                </>
+              )}
             </div>
             <button
               onClick={() => navigate('/allocation')}

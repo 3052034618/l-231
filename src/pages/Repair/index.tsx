@@ -160,32 +160,44 @@ export default function Repair() {
     if (!currentUser) return null;
     const uid = currentUser.studentId || currentUser.id;
 
-    const hasCompletedCheckout = checkoutApps.some(
-      (c) => c.studentId === uid && c.status === 'completed'
-    );
-    if (hasCompletedCheckout) return null;
+    const completedCheckouts = checkoutApps
+      .filter((c) => c.studentId === uid && c.status === 'completed')
+      .sort((a, b) => new Date(b.applyDate).getTime() - new Date(a.applyDate).getTime());
+    const latestCheckoutTime = completedCheckouts[0]
+      ? new Date(completedCheckouts[0].applyDate).getTime()
+      : 0;
 
-    const confirmedAlloc = allocationResults
-      .filter(a => a.studentId === uid && a.status === 'confirmed')
-      .sort((a, b) => new Date(b.createTime).getTime() - new Date(a.createTime).getTime())[0];
-    if (confirmedAlloc) {
-      return {
-        building: confirmedAlloc.buildingName,
-        roomNumber: confirmedAlloc.roomNumber,
-      };
+    const confirmedAllocations = allocationResults
+      .filter((a) => a.studentId === uid && a.status === 'confirmed')
+      .sort((a, b) => new Date(b.createTime).getTime() - new Date(a.createTime).getTime());
+    const latestAllocation = confirmedAllocations[0];
+
+    if (latestAllocation) {
+      const allocTime = new Date(latestAllocation.createTime).getTime();
+      if (allocTime > latestCheckoutTime) {
+        return {
+          building: latestAllocation.buildingName,
+          roomNumber: latestAllocation.roomNumber,
+        };
+      }
+      return null;
     }
     return null;
   }, [currentUser, allocationResults, checkoutApps]);
 
   useEffect(() => {
-    if (myDormInfo && !formData.building && !formData.roomNumber) {
-      setFormData(prev => ({
-        ...prev,
-        building: myDormInfo.building,
-        roomNumber: myDormInfo.roomNumber,
-      }));
+    if (myDormInfo) {
+      if (!formData.building || !formData.roomNumber ||
+          formData.building !== myDormInfo.building ||
+          formData.roomNumber !== myDormInfo.roomNumber) {
+        setFormData(prev => ({
+          ...prev,
+          building: myDormInfo.building,
+          roomNumber: myDormInfo.roomNumber,
+        }));
+      }
     }
-  }, [myDormInfo, formData.building, formData.roomNumber]);
+  }, [myDormInfo]);
 
   const checkIsEscalated = (order: RepairOrder) => {
     if (order.isEscalated) return true;
