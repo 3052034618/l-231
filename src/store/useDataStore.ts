@@ -236,18 +236,35 @@ export const useDataStore = create<DataState>()(
 
       createAllocation: (studentId, studentName, preference) => {
         const state = get();
-        const availableDorms = state.dormitories.filter(
-          (d) => d.occupiedBeds < d.bedCount
-        );
-        const targetDorm = availableDorms[0];
-        const availableBed = targetDorm?.beds.find((b) => !b.isOccupied && !b.isLocked);
+        const allocNow = new Date();
 
-        if (!targetDorm || !availableBed) {
+        const availableDorms = state.dormitories.filter((d) => {
+          if (d.occupiedBeds >= d.bedCount) return false;
+          return d.beds.some(
+            (b) =>
+              !b.isOccupied &&
+              (!b.isLocked ||
+                (b.lockExpireTime && new Date(b.lockExpireTime) <= allocNow))
+          );
+        });
+
+        const targetDorm = availableDorms[0];
+        if (!targetDorm) {
           throw new Error('暂无可用床位');
         }
 
-        const now = new Date();
-        const expireTime = new Date(now.getTime() + 30 * 60 * 1000);
+        const availableBed = targetDorm.beds.find(
+          (b) =>
+            !b.isOccupied &&
+            (!b.isLocked ||
+              (b.lockExpireTime && new Date(b.lockExpireTime) <= allocNow))
+        );
+
+        if (!availableBed) {
+          throw new Error('暂无可用床位');
+        }
+
+        const expireTime = new Date(allocNow.getTime() + 30 * 60 * 1000);
 
         const allocation: AllocationResult = {
           id: generateId(),
@@ -261,7 +278,7 @@ export const useDataStore = create<DataState>()(
           roommates: mockRoommates.slice(0, targetDorm.occupiedBeds),
           status: 'pending',
           expireTime: expireTime.toISOString(),
-          createTime: now.toISOString(),
+          createTime: allocNow.toISOString(),
         };
 
         set((state) => ({

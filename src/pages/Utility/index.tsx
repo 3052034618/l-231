@@ -23,7 +23,7 @@ import DataTable from '@/components/ui/DataTable';
 import StatusBadge from '@/components/ui/StatusBadge';
 import Modal from '@/components/ui/Modal';
 import { useAuthStore } from '@/store/useAuthStore';
-import { utilityBills } from '@/mock/utilityBills';
+import { useDataStore } from '@/store/useDataStore';
 import type { UtilityBill } from '@/types';
 import { exportMonthlyReport } from '@/services/exportService';
 
@@ -67,6 +67,7 @@ function generateBuildingUsageData() {
 
 export default function UtilityPage() {
   const { currentUser } = useAuthStore();
+  const { utilityBills, dormitories, addUtilityBill, updateUtilityBill } = useDataStore();
   const isAdmin = currentUser?.role === 'admin' || currentUser?.role === 'dorm_admin';
   const [activeTab, setActiveTab] = useState<TabType>(isAdmin ? 'bills' : 'bills');
   const [selectedMonth, setSelectedMonth] = useState('all');
@@ -83,16 +84,16 @@ export default function UtilityPage() {
   const months = useMemo(() => {
     const ms = new Set(utilityBills.map((b) => b.month));
     return Array.from(ms).sort().reverse();
-  }, []);
+  }, [utilityBills]);
 
   const myBills = useMemo(() => {
     if (!currentUser) return [];
-    let bills = utilityBills.filter((b) => b.roomNumber === '101' && b.building === '1号楼');
+    let bills = utilityBills.filter((b) => b.roomNumber === '101' && b.building === '梅园');
     if (selectedMonth !== 'all') {
       bills = bills.filter((b) => b.month === selectedMonth);
     }
     return bills.sort((a, b) => b.month.localeCompare(a.month));
-  }, [currentUser, selectedMonth]);
+  }, [currentUser, selectedMonth, utilityBills]);
 
   const allBills = useMemo(() => {
     let bills = [...utilityBills];
@@ -100,7 +101,7 @@ export default function UtilityPage() {
       bills = bills.filter((b) => b.month === selectedMonth);
     }
     return bills.sort((a, b) => b.month.localeCompare(a.month));
-  }, [selectedMonth]);
+  }, [selectedMonth, utilityBills]);
 
   const hasOverdueBills = myBills.some((b) => b.status === 'overdue');
   const hasAccessSuspended = myBills.some((b) => b.status === 'overdue' && getDaysOverdue(b.dueDate) > 15);
@@ -247,11 +248,52 @@ export default function UtilityPage() {
   };
 
   const confirmPayment = () => {
+    if (selectedBill) {
+      updateUtilityBill(selectedBill.id, {
+        status: 'paid',
+        paidDate: new Date().toISOString(),
+      });
+    }
     setShowPaymentModal(false);
     setSelectedBill(null);
   };
 
   const handleGenerateBills = () => {
+    const monthStr = generateMonth;
+    const dueDate = new Date(`${monthStr}-25T23:59:59Z`).toISOString();
+
+    const processedRooms = new Set<string>();
+
+    dormitories.forEach((dorm) => {
+      const roomKey = `${dorm.buildingName}-${dorm.roomNumber}`;
+      if (processedRooms.has(roomKey)) return;
+      processedRooms.add(roomKey);
+
+      const existingBill = utilityBills.find(
+        (b) => b.building === dorm.buildingName && b.roomNumber === dorm.roomNumber && b.month === monthStr
+      );
+      if (existingBill) return;
+
+      const waterUsage = Math.round((3 + Math.random() * 7) * 10) / 10;
+      const electricityUsage = Math.round((50 + Math.random() * 150) * 10) / 10;
+      const waterCost = Math.round(waterUsage * 4.5 * 100) / 100;
+      const electricityCost = Math.round(electricityUsage * 0.58 * 100) / 100;
+      const totalCost = Math.round((waterCost + electricityCost) * 100) / 100;
+
+      addUtilityBill({
+        building: dorm.buildingName,
+        roomNumber: dorm.roomNumber,
+        month: monthStr,
+        electricityUsage,
+        waterUsage,
+        electricityCost,
+        waterCost,
+        totalCost,
+        status: 'pending',
+        dueDate,
+      });
+    });
+
     setShowGenerateModal(false);
   };
 

@@ -33,6 +33,7 @@ interface DataTableProps<T extends { id: string | number }> {
   onRowClick?: (row: T) => void
   emptyText?: string
   className?: string
+  getRowClassName?: (row: T) => string
 }
 
 export default function DataTable<T extends { id: string | number }>({
@@ -47,6 +48,7 @@ export default function DataTable<T extends { id: string | number }>({
   onRowClick,
   emptyText = '暂无数据',
   className,
+  getRowClassName,
 }: DataTableProps<T>) {
   const [currentPage, setCurrentPage] = useState(1)
   const [sortKey, setSortKey] = useState<keyof T | string | null>(null)
@@ -196,7 +198,8 @@ export default function DataTable<T extends { id: string | number }>({
                     onClick={() => onRowClick?.(row)}
                     className={cn(
                       'transition-colors',
-                      onRowClick && 'cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700/50'
+                      onRowClick && 'cursor-pointer hover:bg-gray-50 dark:hover:bg-gray-700/50',
+                      getRowClassName?.(row)
                     )}
                   >
                     {columns.map((column) => (

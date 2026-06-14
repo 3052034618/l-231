@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { NavLink } from 'react-router-dom'
 import { cn } from '@/lib/utils'
+import type { User as UserType } from '@/types'
 import {
   LayoutDashboard,
   BedDouble,
@@ -10,14 +11,14 @@ import {
   Zap,
   LogOut,
   Shield,
-  User,
+  User as UserIcon,
   Menu,
   X,
   ChevronLeft,
   ChevronRight,
 } from 'lucide-react'
 
-export type UserRole = 'admin' | 'student' | 'dorm_manager'
+export type UserRole = UserType['role']
 
 interface MenuItem {
   path: string
@@ -31,43 +32,43 @@ const menuItems: MenuItem[] = [
     path: '/dashboard',
     label: '首页大屏',
     icon: LayoutDashboard,
-    roles: ['admin', 'student', 'dorm_manager'],
+    roles: ['admin', 'student', 'dorm_admin', 'counselor'],
   },
   {
-    path: '/dormitory-allocation',
+    path: '/allocation',
     label: '宿舍分配',
     icon: BedDouble,
-    roles: ['admin', 'dorm_manager'],
+    roles: ['admin', 'dorm_admin', 'student', 'counselor'],
   },
   {
-    path: '/check-in',
+    path: '/checkin',
     label: '入住登记',
     icon: UserPlus,
-    roles: ['admin', 'dorm_manager', 'student'],
+    roles: ['admin', 'dorm_admin', 'student', 'counselor'],
   },
   {
     path: '/repair',
     label: '报修服务',
     icon: Wrench,
-    roles: ['admin', 'dorm_manager', 'student'],
+    roles: ['admin', 'dorm_admin', 'student', 'counselor'],
   },
   {
-    path: '/dorm-check',
+    path: '/inspection',
     label: '查寝管理',
     icon: ClipboardCheck,
-    roles: ['admin', 'dorm_manager'],
+    roles: ['admin', 'dorm_admin', 'counselor'],
   },
   {
-    path: '/utilities',
+    path: '/utility',
     label: '水电计费',
     icon: Zap,
-    roles: ['admin', 'dorm_manager', 'student'],
+    roles: ['admin', 'dorm_admin', 'student', 'counselor'],
   },
   {
-    path: '/check-out',
+    path: '/checkout',
     label: '毕业退宿',
     icon: LogOut,
-    roles: ['admin', 'dorm_manager', 'student'],
+    roles: ['admin', 'dorm_admin', 'student', 'counselor'],
   },
   {
     path: '/permissions',
@@ -78,8 +79,8 @@ const menuItems: MenuItem[] = [
   {
     path: '/profile',
     label: '个人中心',
-    icon: User,
-    roles: ['admin', 'student', 'dorm_manager'],
+    icon: UserIcon,
+    roles: ['admin', 'student', 'dorm_admin', 'counselor'],
   },
 ]
 
@@ -161,9 +162,11 @@ export default function Sidebar({ userRole, collapsed = false, onToggle }: Sideb
             <p className="mt-1 text-sm font-semibold">
               {userRole === 'admin'
                 ? '系统管理员'
-                : userRole === 'dorm_manager'
+                : userRole === 'dorm_admin'
                   ? '宿舍管理员'
-                  : '学生'}
+                  : userRole === 'counselor'
+                    ? '辅导员'
+                    : '学生'}
             </p>
           </div>
         )}

@@ -1,11 +1,12 @@
 import { useState } from 'react'
 import { Outlet } from 'react-router-dom'
-import Sidebar, { UserRole } from './Sidebar'
+import Sidebar, { type UserRole } from './Sidebar'
 import Header from './Header'
 import { cn } from '@/lib/utils'
+import type { User } from '@/types'
 
 interface MainLayoutProps {
-  userRole?: UserRole
+  userRole?: User['role']
   userName?: string
   userAvatar?: string
   userDepartment?: string
@@ -27,9 +28,11 @@ export default function MainLayout({
     role:
       userRole === 'admin'
         ? '系统管理员'
-        : userRole === 'dorm_manager'
+        : userRole === 'dorm_admin'
           ? '宿舍管理员'
-          : '学生',
+          : userRole === 'counselor'
+            ? '辅导员'
+            : '学生',
     department: userDepartment,
   }
 

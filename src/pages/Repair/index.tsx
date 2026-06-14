@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import {
   Wrench,
   ClipboardList,
@@ -16,6 +16,8 @@ import {
   Trash2,
   ChevronRight,
   Zap,
+  ToggleLeft,
+  ToggleRight,
 } from 'lucide-react';
 import { useDataStore } from '@/store/useDataStore';
 import { useAuthStore } from '@/store/useAuthStore';
@@ -55,17 +57,43 @@ const tabs = [
   { id: 'all', label: '工单列表', icon: List, roles: ['dorm_admin', 'admin'] },
 ];
 
+type WorkerSkill = RepairOrder['faultType'];
+interface Worker {
+  id: string;
+  name: string;
+  skills: WorkerSkill[];
+}
+const workers: Worker[] = [
+  { id: 'tech001', name: '李师傅', skills: ['electric', 'appliance'] },
+  { id: 'tech002', name: '张师傅', skills: ['plumbing', 'furniture'] },
+  { id: 'tech003', name: '王师傅', skills: ['other', 'furniture', 'appliance'] },
+];
+
+const ESCALATE_THRESHOLD_MS = 2 * 60 * 60 * 1000;
+const DEMO_THRESHOLD_MS = 20 * 1000;
+
+const assignWorker = (faultType: RepairOrder['faultType']) => {
+  const matched = workers.find(w => w.skills.includes(faultType));
+  if (matched) return matched;
+  const roundRobinIndex = Math.floor(Math.random() * workers.length);
+  return workers[roundRobinIndex];
+};
+
 const generateId = () => Math.random().toString(36).substring(2, 11);
 
 export default function Repair() {
   const { repairOrders, dormitories, addRepairOrder, updateRepairOrder } = useDataStore();
   const { currentUser, hasPermission } = useAuthStore();
+  const isAdmin = currentUser?.role === 'admin' || currentUser?.role === 'dorm_admin';
   const [activeTab, setActiveTab] = useState('apply');
   const [selectedOrder, setSelectedOrder] = useState<RepairOrder | null>(null);
   const [detailModalOpen, setDetailModalOpen] = useState(false);
   const [rating, setRating] = useState(0);
   const [feedback, setFeedback] = useState('');
   const [repairNote, setRepairNote] = useState('');
+  const [demoMode, setDemoMode] = useState(true);
+  const [, forceUpdate] = useState(0);
+  const intervalRef = useRef<number | null>(null);
 
   const [formData, setFormData] = useState({
     building: '',
@@ -75,6 +103,41 @@ export default function Repair() {
     urgency: 'medium' as RepairOrder['urgency'],
     photos: [] as string[],
   });
+
+  const threshold = demoMode ? DEMO_THRESHOLD_MS : ESCALATE_THRESHOLD_MS;
+
+  const checkAndEscalateOrders = () => {
+    const now = new Date();
+    repairOrders.forEach((order) => {
+      if (order.status === 'assigned' && !order.isEscalated) {
+        const createTime = new Date(order.createTime).getTime();
+        const elapsed = now.getTime() - createTime;
+        if (elapsed > threshold) {
+          updateRepairOrder(order.id, {
+            status: 'escalated',
+            isEscalated: true,
+            escalateTime: now.toISOString(),
+            escalateReason: demoMode
+              ? '超过20秒未接单（演示模式），已自动升级主管'
+              : '超过2小时未接单，已自动升级主管',
+          });
+        }
+      }
+    });
+  };
+
+  useEffect(() => {
+    checkAndEscalateOrders();
+    intervalRef.current = window.setInterval(() => {
+      checkAndEscalateOrders();
+      forceUpdate((n) => n + 1);
+    }, 1000);
+    return () => {
+      if (intervalRef.current !== null) {
+        window.clearInterval(intervalRef.current);
+      }
+    };
+  }, [repairOrders, demoMode]);
 
   const availableTabs = useMemo(() => {
     if (!currentUser) return [];
@@ -94,11 +157,11 @@ export default function Repair() {
   }, [dormitories, formData.building]);
 
   const checkIsEscalated = (order: RepairOrder) => {
-    if (order.status !== 'pending' && order.status !== 'assigned') return false;
+    if (order.isEscalated) return true;
+    if (order.status !== 'assigned') return false;
     const createTime = new Date(order.createTime).getTime();
     const now = Date.now();
-    const hoursDiff = (now - createTime) / (1000 * 60 * 60);
-    return hoursDiff > 2;
+    return now - createTime > threshold;
   };
 
   const myOrders = useMemo(() => {
@@ -139,6 +202,9 @@ export default function Repair() {
     }
     if (!currentUser) return;
 
+    const now = new Date().toISOString();
+    const worker = assignWorker(formData.faultType as RepairOrder['faultType']);
+
     const newOrder: Omit<RepairOrder, 'id'> = {
       studentId: currentUser.studentId || currentUser.id,
       studentName: currentUser.name,
@@ -148,9 +214,12 @@ export default function Repair() {
       description: formData.description,
       photos: formData.photos,
       urgency: formData.urgency,
-      status: 'pending',
-      createTime: new Date().toISOString().replace('T', ' ').substring(0, 19),
+      status: 'assigned',
+      assignedWorker: worker.name,
+      workerId: worker.id,
+      createTime: now,
       repairPhotos: [],
+      isEscalated: false,
     };
 
     addRepairOrder(newOrder);
@@ -162,7 +231,8 @@ export default function Repair() {
       urgency: 'medium',
       photos: [],
     });
-    alert('报修申请已提交');
+    setActiveTab('my');
+    alert(`报修申请已提交，已派单给${worker.name}`);
   };
 
   const handleAcceptOrder = (order: RepairOrder) => {
@@ -208,21 +278,51 @@ export default function Repair() {
   };
 
   const getTimeline = (order: RepairOrder): TimelineEvent[] => {
-    const events: TimelineEvent[] = [
-      { time: order.createTime, status: 'created', description: '工单创建', operator: order.studentName },
-    ];
-    if (order.isEscalated || checkIsEscalated(order)) {
-      events.push({ time: order.escalateTime || order.createTime, status: 'escalated', description: '工单升级', operator: '系统' });
-    }
+    const events: TimelineEvent[] = [];
+
+    events.push({
+      time: order.createTime,
+      status: 'created',
+      description: '工单创建',
+      operator: order.studentName,
+    });
+
     if (order.assignedWorker) {
-      events.push({ time: order.acceptTime || order.createTime, status: 'assigned', description: `已派单给 ${order.assignedWorker}`, operator: '管理员' });
+      events.push({
+        time: order.createTime,
+        status: 'assigned',
+        description: `已派单给 ${order.assignedWorker}`,
+        operator: '系统自动派单',
+      });
     }
-    if (order.status === 'accepted' || order.status === 'completed') {
-      events.push({ time: order.acceptTime || order.createTime, status: 'accepted', description: '维修员接单', operator: order.assignedWorker });
+
+    if (order.acceptTime && (order.status === 'accepted' || order.status === 'completed')) {
+      events.push({
+        time: order.acceptTime,
+        status: 'accepted',
+        description: '维修员接单',
+        operator: order.assignedWorker,
+      });
     }
-    if (order.status === 'completed') {
-      events.push({ time: order.completeTime || order.createTime, status: 'completed', description: '维修完成', operator: order.assignedWorker });
+
+    if (order.isEscalated || checkIsEscalated(order)) {
+      events.push({
+        time: order.escalateTime || new Date().toISOString(),
+        status: 'escalated',
+        description: order.escalateReason || '工单已升级',
+        operator: '系统',
+      });
     }
+
+    if (order.status === 'completed' && order.completeTime) {
+      events.push({
+        time: order.completeTime,
+        status: 'completed',
+        description: '维修完成',
+        operator: order.assignedWorker,
+      });
+    }
+
     return events.sort((a, b) => new Date(a.time).getTime() - new Date(b.time).getTime());
   };
 
@@ -467,20 +567,52 @@ export default function Repair() {
   );
 
   const renderOrderList = (orders: RepairOrder[], showAll: boolean = false) => (
-    <DataTable
-      columns={columns}
-      data={orders}
-      searchable
-      searchKeys={['building', 'roomNumber', 'faultType', 'description']}
-      pagination
-      pageSize={10}
-      rowActions={rowActions}
-      onRowClick={(row) => {
-        setSelectedOrder(row);
-        setDetailModalOpen(true);
-      }}
-      emptyText={showAll ? '暂无工单' : '暂无我的工单'}
-    />
+    <div className="space-y-4">
+      {isAdmin && (
+        <div className="flex items-center justify-between">
+          <div className="text-sm text-gray-500 dark:text-gray-400">
+            共 {orders.length} 条工单，其中已升级：{orders.filter(o => o.isEscalated || checkIsEscalated(o)).length} 条
+          </div>
+          <button
+            onClick={() => setDemoMode(!demoMode)}
+            className="inline-flex items-center gap-2 rounded-xl border border-gray-200 bg-white px-4 py-2 text-sm font-medium text-gray-700 transition-colors hover:bg-gray-50 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-200 dark:hover:bg-gray-700"
+          >
+            {demoMode ? (
+              <>
+                <ToggleRight className="h-4 w-4 text-primary-500" />
+                演示模式（20秒升级）
+              </>
+            ) : (
+              <>
+                <ToggleLeft className="h-4 w-4 text-gray-400" />
+                正常模式（2小时升级）
+              </>
+            )}
+          </button>
+        </div>
+      )}
+      <DataTable
+        columns={columns}
+        data={orders}
+        searchable
+        searchKeys={['building', 'roomNumber', 'faultType', 'description']}
+        pagination
+        pageSize={10}
+        rowActions={rowActions}
+        onRowClick={(row) => {
+          setSelectedOrder(row);
+          setDetailModalOpen(true);
+        }}
+        emptyText={showAll ? '暂无工单' : '暂无我的工单'}
+        getRowClassName={(row) => {
+          const isEsc = row.isEscalated || checkIsEscalated(row);
+          if (isEsc) {
+            return 'border-l-4 border-l-red-500 bg-red-50/50 dark:bg-red-900/10';
+          }
+          return '';
+        }}
+      />
+    </div>
   );
 
   const renderDetailModal = () => {

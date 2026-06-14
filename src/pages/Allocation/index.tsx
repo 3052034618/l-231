@@ -1,7 +1,9 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Card } from '@/components/ui/Card';
 import StatusBadge from '@/components/ui/StatusBadge';
 import { useDataStore } from '@/store/useDataStore';
+import { useAuthStore } from '@/store/useAuthStore';
 import type { StudentPreference, AllocationResult, MatchedRoommate } from '@/types';
 import { cn } from '@/lib/utils';
 import {
@@ -21,6 +23,7 @@ import {
   MapPin,
   AlertTriangle,
   Heart,
+  ArrowRight,
 } from 'lucide-react';
 
 const personalityOptions = [
@@ -54,62 +57,98 @@ interface FormErrors {
 }
 
 export default function Allocation() {
+  const navigate = useNavigate();
+  const { currentUser } = useAuthStore();
   const {
     addStudentPreference,
     createAllocation,
     confirmAllocation,
+    expireAllocation,
+    cancelAllocation,
     allocationResults,
-    dormitories,
+    getStudentPreference,
   } = useDataStore();
 
-  const [personality, setPersonality] = useState<string[]>([]);
-  const [sleepSchedule, setSleepSchedule] = useState('');
-  const [major, setMajor] = useState('');
-  const [grade, setGrade] = useState('');
-  const [smoke, setSmoke] = useState(false);
-  const [studyHabit, setStudyHabit] = useState('');
+  const studentId = currentUser?.studentId || currentUser?.id || '';
+  const studentName = currentUser?.name || '';
+
+  const existingPref = useMemo(() => {
+    return studentId ? getStudentPreference(studentId) : undefined;
+  }, [studentId, getStudentPreference]);
+
+  const [personality, setPersonality] = useState<string[]>(existingPref?.personality || []);
+  const [sleepSchedule, setSleepSchedule] = useState(existingPref?.sleepSchedule || '');
+  const [major, setMajor] = useState(existingPref?.major || currentUser?.department || '');
+  const [grade, setGrade] = useState(existingPref?.grade || currentUser?.grade || '');
+  const [smoke, setSmoke] = useState(existingPref?.smoke || false);
+  const [studyHabit, setStudyHabit] = useState(existingPref?.studyHabit || '');
   const [errors, setErrors] = useState<FormErrors>({});
   const [isMatching, setIsMatching] = useState(false);
   const [allocationResult, setAllocationResult] = useState<AllocationResult | null>(null);
   const [countdown, setCountdown] = useState<number>(0);
-  const [studentId] = useState('202401001');
-  const [studentName] = useState('张明');
+  const hasExpiredRef = useRef(false);
 
   const latestAllocation = useMemo(() => {
     return allocationResults
       .filter((a) => a.studentId === studentId)
-      .sort((a, b) => new Date(b.createTime).getTime() - new Date(a.createTime).getTime())[0];
+      .sort(
+        (a, b) =>
+          new Date(b.createTime).getTime() - new Date(a.createTime).getTime()
+      )[0];
   }, [allocationResults, studentId]);
 
   useEffect(() => {
-    if (latestAllocation && latestAllocation.status === 'pending') {
+    if (latestAllocation) {
       setAllocationResult(latestAllocation);
-      const expireTime = new Date(latestAllocation.expireTime).getTime();
-      const now = Date.now();
-      const remaining = Math.max(0, Math.floor((expireTime - now) / 1000));
-      setCountdown(remaining);
+      if (latestAllocation.status === 'pending') {
+        hasExpiredRef.current = false;
+        const expireTime = new Date(latestAllocation.expireTime).getTime();
+        const now = Date.now();
+        const remaining = Math.max(0, Math.floor((expireTime - now) / 1000));
+        setCountdown(remaining);
+      } else {
+        setCountdown(0);
+      }
     }
   }, [latestAllocation]);
 
   useEffect(() => {
-    if (countdown > 0 && allocationResult?.status === 'pending') {
-      const timer = setInterval(() => {
-        setCountdown((prev) => {
-          if (prev <= 1) {
-            clearInterval(timer);
-            return 0;
-          }
-          return prev - 1;
-        });
-      }, 1000);
+    if (!allocationResult || allocationResult.status !== 'pending') return;
+
+    const updateCountdown = () => {
+      const expireTime = new Date(allocationResult.expireTime).getTime();
+      const now = Date.now();
+      const remaining = Math.max(0, Math.floor((expireTime - now) / 1000));
+      setCountdown(remaining);
+
+      if (remaining <= 0 && !hasExpiredRef.current) {
+        hasExpiredRef.current = true;
+        const current = useDataStore.getState().allocationResults.find(
+          (a) => a.id === allocationResult.id
+        );
+        if (current && current.status === 'pending') {
+          expireAllocation(allocationResult.id);
+        }
+        setAllocationResult((prev) =>
+          prev ? { ...prev, status: 'expired' } : null
+        );
+      }
+    };
+
+    updateCountdown();
+
+    if (countdown > 0 || (allocationResult.status === 'pending' && countdown === 0)) {
+      const timer = setInterval(updateCountdown, 1000);
       return () => clearInterval(timer);
     }
-  }, [countdown, allocationResult]);
+  }, [allocationResult, expireAllocation, countdown]);
 
   const formatCountdown = (seconds: number) => {
     const mins = Math.floor(seconds / 60);
     const secs = seconds % 60;
-    return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+    return `${mins.toString().padStart(2, '0')}:${secs
+      .toString()
+      .padStart(2, '0')}`;
   };
 
   const validateForm = (): boolean => {
@@ -137,6 +176,10 @@ export default function Allocation() {
 
   const handleMatch = async () => {
     if (!validateForm()) return;
+    if (!studentId || !studentName) {
+      console.error('用户信息缺失');
+      return;
+    }
 
     const preference: StudentPreference = {
       studentId,
@@ -151,6 +194,7 @@ export default function Allocation() {
     addStudentPreference(preference);
 
     setIsMatching(true);
+    hasExpiredRef.current = false;
 
     await new Promise((resolve) => setTimeout(resolve, 2000));
 
@@ -171,20 +215,25 @@ export default function Allocation() {
     if (!allocationResult) return;
     confirmAllocation(allocationResult.id);
     setAllocationResult((prev) =>
-      prev ? { ...prev, status: 'confirmed' } : null
+      prev ? { ...prev, status: 'confirmed' as const } : null
+    );
+    setTimeout(() => {
+      navigate('/checkin');
+    }, 800);
+  };
+
+  const handleCancel = () => {
+    if (!allocationResult) return;
+    cancelAllocation(allocationResult.id);
+    setAllocationResult((prev) =>
+      prev ? { ...prev, status: 'cancelled' as const } : null
     );
   };
 
   const handleReset = () => {
     setAllocationResult(null);
-    setPersonality([]);
-    setSleepSchedule('');
-    setMajor('');
-    setGrade('');
-    setSmoke(false);
-    setStudyHabit('');
-    setErrors({});
     setCountdown(0);
+    hasExpiredRef.current = false;
   };
 
   const togglePersonality = (value: string) => {
@@ -212,6 +261,12 @@ export default function Allocation() {
     return 'bg-orange-500';
   };
 
+  const canRematch =
+    !allocationResult ||
+    allocationResult.status === 'expired' ||
+    allocationResult.status === 'cancelled' ||
+    allocationResult.status === 'confirmed';
+
   return (
     <div className="p-6">
       <div className="mb-6">
@@ -232,6 +287,20 @@ export default function Allocation() {
             </Card.Title>
           </Card.Header>
           <Card.Content className="space-y-6">
+            <div className="flex items-center gap-3 rounded-xl bg-primary-50 p-3 dark:bg-primary-900/20">
+              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-white dark:bg-gray-800">
+                <User className="h-5 w-5 text-primary-500" />
+              </div>
+              <div>
+                <p className="text-sm font-semibold text-gray-900 dark:text-gray-100">
+                  {studentName}
+                </p>
+                <p className="text-xs text-gray-500 dark:text-gray-400">
+                  学号：{studentId}
+                </p>
+              </div>
+            </div>
+
             <div>
               <label className="mb-3 block text-sm font-medium text-gray-700 dark:text-gray-300">
                 性格标签 <span className="text-red-500">*</span>
@@ -244,11 +313,14 @@ export default function Allocation() {
                     <button
                       key={option.value}
                       onClick={() => togglePersonality(option.value)}
+                      disabled={!canRematch || allocationResult?.status === 'pending'}
                       className={cn(
                         'flex flex-col items-center gap-2 rounded-xl border-2 p-3 transition-all',
                         isSelected
                           ? 'border-primary-500 bg-primary-50 dark:bg-primary-900/20'
-                          : 'border-gray-200 hover:border-gray-300 dark:border-gray-700 dark:hover:border-gray-600'
+                          : 'border-gray-200 hover:border-gray-300 dark:border-gray-700 dark:hover:border-gray-600',
+                        (!canRematch || allocationResult?.status === 'pending') &&
+                          'cursor-not-allowed opacity-60'
                       )}
                     >
                       <Icon className={cn('h-6 w-6', option.color)} />
@@ -296,11 +368,14 @@ export default function Allocation() {
                           }));
                         }
                       }}
+                      disabled={!canRematch || allocationResult?.status === 'pending'}
                       className={cn(
                         'flex items-start gap-3 rounded-xl border-2 p-3 text-left transition-all',
                         isSelected
                           ? 'border-primary-500 bg-primary-50 dark:bg-primary-900/20'
-                          : 'border-gray-200 hover:border-gray-300 dark:border-gray-700 dark:hover:border-gray-600'
+                          : 'border-gray-200 hover:border-gray-300 dark:border-gray-700 dark:hover:border-gray-600',
+                        (!canRematch || allocationResult?.status === 'pending') &&
+                          'cursor-not-allowed opacity-60'
                       )}
                     >
                       <Icon
@@ -352,11 +427,14 @@ export default function Allocation() {
                     }
                   }}
                   placeholder="请输入专业"
+                  disabled={!canRematch || allocationResult?.status === 'pending'}
                   className={cn(
                     'w-full rounded-xl border-2 px-4 py-2.5 text-sm outline-none transition-all',
                     errors.major
                       ? 'border-red-300 focus:border-red-500 dark:border-red-700'
-                      : 'border-gray-200 focus:border-primary-500 dark:border-gray-700'
+                      : 'border-gray-200 focus:border-primary-500 dark:border-gray-700',
+                    (!canRematch || allocationResult?.status === 'pending') &&
+                      'cursor-not-allowed bg-gray-50 dark:bg-gray-800'
                   )}
                 />
                 {errors.major && (
@@ -377,11 +455,14 @@ export default function Allocation() {
                     }
                   }}
                   placeholder="如：2024级"
+                  disabled={!canRematch || allocationResult?.status === 'pending'}
                   className={cn(
                     'w-full rounded-xl border-2 px-4 py-2.5 text-sm outline-none transition-all',
                     errors.grade
                       ? 'border-red-300 focus:border-red-500 dark:border-red-700'
-                      : 'border-gray-200 focus:border-primary-500 dark:border-gray-700'
+                      : 'border-gray-200 focus:border-primary-500 dark:border-gray-700',
+                    (!canRematch || allocationResult?.status === 'pending') &&
+                      'cursor-not-allowed bg-gray-50 dark:bg-gray-800'
                   )}
                 />
                 {errors.grade && (
@@ -395,22 +476,36 @@ export default function Allocation() {
                 是否吸烟
               </label>
               <div className="flex items-center gap-4">
-                <label className="flex cursor-pointer items-center gap-2">
+                <label
+                  className={cn(
+                    'flex cursor-pointer items-center gap-2',
+                    (!canRematch || allocationResult?.status === 'pending') &&
+                      'cursor-not-allowed opacity-60'
+                  )}
+                >
                   <input
                     type="radio"
                     checked={smoke === true}
                     onChange={() => setSmoke(true)}
+                    disabled={!canRematch || allocationResult?.status === 'pending'}
                     className="h-4 w-4 accent-primary-500"
                   />
                   <span className="text-sm text-gray-700 dark:text-gray-300">
                     是
                   </span>
                 </label>
-                <label className="flex cursor-pointer items-center gap-2">
+                <label
+                  className={cn(
+                    'flex cursor-pointer items-center gap-2',
+                    (!canRematch || allocationResult?.status === 'pending') &&
+                      'cursor-not-allowed opacity-60'
+                  )}
+                >
                   <input
                     type="radio"
                     checked={smoke === false}
                     onChange={() => setSmoke(false)}
+                    disabled={!canRematch || allocationResult?.status === 'pending'}
                     className="h-4 w-4 accent-primary-500"
                   />
                   <span className="text-sm text-gray-700 dark:text-gray-300">
@@ -446,11 +541,14 @@ export default function Allocation() {
                           }));
                         }
                       }}
+                      disabled={!canRematch || allocationResult?.status === 'pending'}
                       className={cn(
                         'flex flex-col items-center gap-2 rounded-xl border-2 p-3 transition-all',
                         isSelected
                           ? 'border-primary-500 bg-primary-50 dark:bg-primary-900/20'
-                          : 'border-gray-200 hover:border-gray-300 dark:border-gray-700 dark:hover:border-gray-600'
+                          : 'border-gray-200 hover:border-gray-300 dark:border-gray-700 dark:hover:border-gray-600',
+                        (!canRematch || allocationResult?.status === 'pending') &&
+                          'cursor-not-allowed opacity-60'
                       )}
                     >
                       <Icon
@@ -573,17 +671,40 @@ export default function Allocation() {
                   </div>
                 )}
 
-                {allocationResult.status === 'confirmed' && (
-                  <div className="flex items-center gap-3 rounded-xl border-2 border-green-200 bg-green-50 p-4 dark:border-green-800 dark:bg-green-900/20">
-                    <Check className="h-6 w-6 text-green-500" />
+                {allocationResult.status === 'pending' && countdown <= 0 && (
+                  <div className="flex items-center gap-3 rounded-xl border-2 border-red-200 bg-red-50 p-4 dark:border-red-800 dark:bg-red-900/20">
+                    <Clock className="h-6 w-6 text-red-500" />
                     <div>
-                      <p className="text-sm font-medium text-green-800 dark:text-green-400">
-                        已确认入住
+                      <p className="text-sm font-medium text-red-800 dark:text-red-400">
+                        倒计时已结束
                       </p>
-                      <p className="text-xs text-green-600 dark:text-green-500">
-                        您的床位已锁定，请前往入住登记完成手续
+                      <p className="text-xs text-red-600 dark:text-red-500">
+                        床位正在释放中，请点击重新匹配
                       </p>
                     </div>
+                  </div>
+                )}
+
+                {allocationResult.status === 'confirmed' && (
+                  <div className="flex items-center justify-between rounded-xl border-2 border-green-200 bg-green-50 p-4 dark:border-green-800 dark:bg-green-900/20">
+                    <div className="flex items-center gap-3">
+                      <Check className="h-6 w-6 text-green-500" />
+                      <div>
+                        <p className="text-sm font-medium text-green-800 dark:text-green-400">
+                          已确认入住
+                        </p>
+                        <p className="text-xs text-green-600 dark:text-green-500">
+                          您的床位已锁定，即将跳转到入住登记
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      onClick={() => navigate('/checkin')}
+                      className="flex items-center gap-1 rounded-lg bg-green-500 px-3 py-1.5 text-sm font-medium text-white hover:bg-green-600"
+                    >
+                      立即前往
+                      <ArrowRight className="h-4 w-4" />
+                    </button>
                   </div>
                 )}
 
@@ -621,46 +742,54 @@ export default function Allocation() {
                     匹配室友 ({allocationResult.roommates.length}人)
                   </h3>
                   <div className="space-y-3">
-                    {allocationResult.roommates.map((roommate: MatchedRoommate) => (
-                      <div
-                        key={roommate.id}
-                        className="flex items-center gap-4 rounded-xl border border-gray-200 p-4 transition-all hover:border-primary-300 hover:shadow-sm dark:border-gray-700 dark:hover:border-primary-700"
-                      >
-                        <img
-                          src={roommate.avatar}
-                          alt={roommate.name}
-                          className="h-12 w-12 rounded-full bg-gray-100 dark:bg-gray-700"
-                        />
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-2">
-                            <p className="font-medium text-gray-900 dark:text-gray-100">
-                              {roommate.name}
-                            </p>
-                            <span
-                              className={cn(
-                                'rounded-full px-2 py-0.5 text-xs font-semibold text-white',
-                                getMatchScoreBg(roommate.matchScore)
-                              )}
-                            >
-                              {roommate.matchScore}% 匹配
-                            </span>
-                          </div>
-                          <p className="mt-0.5 text-sm text-gray-500 dark:text-gray-400">
-                            {roommate.major} · {roommate.grade}
-                          </p>
-                          <div className="mt-2 flex flex-wrap gap-1">
-                            {roommate.personality.map((tag) => (
+                    {allocationResult.roommates.length === 0 ? (
+                      <div className="rounded-xl border border-dashed border-gray-300 p-6 text-center dark:border-gray-600">
+                        <p className="text-sm text-gray-500 dark:text-gray-400">
+                          您是该房间第一位入住的同学
+                        </p>
+                      </div>
+                    ) : (
+                      allocationResult.roommates.map((roommate: MatchedRoommate) => (
+                        <div
+                          key={roommate.id}
+                          className="flex items-center gap-4 rounded-xl border border-gray-200 p-4 transition-all hover:border-primary-300 hover:shadow-sm dark:border-gray-700 dark:hover:border-primary-700"
+                        >
+                          <img
+                            src={roommate.avatar}
+                            alt={roommate.name}
+                            className="h-12 w-12 rounded-full bg-gray-100 dark:bg-gray-700"
+                          />
+                          <div className="flex-1 min-w-0">
+                            <div className="flex items-center gap-2">
+                              <p className="font-medium text-gray-900 dark:text-gray-100">
+                                {roommate.name}
+                              </p>
                               <span
-                                key={tag}
-                                className="rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-600 dark:bg-gray-700 dark:text-gray-400"
+                                className={cn(
+                                  'rounded-full px-2 py-0.5 text-xs font-semibold text-white',
+                                  getMatchScoreBg(roommate.matchScore)
+                                )}
                               >
-                                {tag}
+                                {roommate.matchScore}% 匹配
                               </span>
-                            ))}
+                            </div>
+                            <p className="mt-0.5 text-sm text-gray-500 dark:text-gray-400">
+                              {roommate.major} · {roommate.grade}
+                            </p>
+                            <div className="mt-2 flex flex-wrap gap-1">
+                              {roommate.personality.map((tag) => (
+                                <span
+                                  key={tag}
+                                  className="rounded-full bg-gray-100 px-2 py-0.5 text-xs text-gray-600 dark:bg-gray-700 dark:text-gray-400"
+                                >
+                                  {tag}
+                                </span>
+                              ))}
+                            </div>
                           </div>
                         </div>
-                      </div>
-                    ))}
+                      ))
+                    )}
                   </div>
                 </div>
 
@@ -727,27 +856,26 @@ export default function Allocation() {
                   </div>
                 </div>
 
-                {allocationResult.status === 'pending' && (
+                {allocationResult.status === 'pending' && countdown > 0 && (
                   <div className="flex gap-3">
                     <button
                       onClick={handleConfirm}
-                      disabled={countdown === 0}
-                      className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-green-500 to-green-600 px-6 py-3 font-medium text-white shadow-lg shadow-green-500/30 transition-all hover:from-green-600 hover:to-green-700 hover:shadow-xl hover:shadow-green-500/40 disabled:cursor-not-allowed disabled:opacity-50"
+                      className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-green-500 to-green-600 px-6 py-3 font-medium text-white shadow-lg shadow-green-500/30 transition-all hover:from-green-600 hover:to-green-700 hover:shadow-xl hover:shadow-green-500/40"
                     >
                       <Check className="h-5 w-5" />
                       确认入住
                     </button>
                     <button
-                      onClick={handleReset}
+                      onClick={handleCancel}
                       className="flex items-center justify-center gap-2 rounded-xl border-2 border-gray-200 px-6 py-3 font-medium text-gray-700 transition-all hover:border-gray-300 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-700"
                     >
                       <X className="h-5 w-5" />
-                      重新匹配
+                      取消
                     </button>
                   </div>
                 )}
 
-                {allocationResult.status === 'confirmed' && (
+                {allocationResult.status === 'expired' && (
                   <button
                     onClick={handleReset}
                     className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-primary-500 to-primary-600 px-6 py-3 font-medium text-white shadow-lg shadow-primary-500/30 transition-all hover:from-primary-600 hover:to-primary-700 hover:shadow-xl hover:shadow-primary-500/40"
@@ -757,8 +885,7 @@ export default function Allocation() {
                   </button>
                 )}
 
-                {(allocationResult.status === 'expired' ||
-                  allocationResult.status === 'cancelled') && (
+                {allocationResult.status === 'cancelled' && (
                   <button
                     onClick={handleReset}
                     className="flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-primary-500 to-primary-600 px-6 py-3 font-medium text-white shadow-lg shadow-primary-500/30 transition-all hover:from-primary-600 hover:to-primary-700 hover:shadow-xl hover:shadow-primary-500/40"

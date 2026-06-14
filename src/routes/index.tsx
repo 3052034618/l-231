@@ -21,7 +21,7 @@ export const routeConfig: RouteConfig[] = [
   {
     path: '/allocation',
     label: '宿舍分配',
-    roles: ['counselor', 'dorm_admin', 'admin'],
+    roles: ['student', 'counselor', 'dorm_admin', 'admin'],
   },
   {
     path: '/checkin',
@@ -70,21 +70,18 @@ export function RequireAuth() {
 
   if (currentUser) {
     const pathname = location.pathname;
-    const route = routeConfig.find((r) => r.path === pathname);
+    const route = routeConfig.find((r) => pathname === r.path || pathname.startsWith(r.path + '/'));
 
     if (route && !route.roles.includes(currentUser.role)) {
       return <Navigate to="/dashboard" replace />;
     }
+    if (!route && pathname !== '/') {
+    }
   }
-
-  const mapRole = (role?: User['role']) => {
-    if (role === 'dorm_admin' || role === 'counselor') return 'dorm_manager';
-    return role;
-  };
 
   return (
     <MainLayout
-      userRole={mapRole(currentUser?.role)}
+      userRole={currentUser?.role}
       userName={currentUser?.name || ''}
       userAvatar={currentUser?.avatar}
       userDepartment={currentUser?.department}

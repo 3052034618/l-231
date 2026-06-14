@@ -1,8 +1,10 @@
-import { useState, useEffect, useMemo } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
+import { useNavigate, Link } from 'react-router-dom';
 import { Card } from '@/components/ui/Card';
 import QRCodeDisplay from '@/components/ui/QRCodeDisplay';
 import StatusBadge from '@/components/ui/StatusBadge';
 import { useDataStore } from '@/store/useDataStore';
+import { useAuthStore } from '@/store/useAuthStore';
 import type { AllocationResult, CheckinRecord } from '@/types';
 import { cn } from '@/lib/utils';
 import {
@@ -18,51 +20,126 @@ import {
   ChevronRight,
   CheckCircle2,
   AlertCircle,
-  ArrowLeft,
   RefreshCw,
+  ArrowRight,
 } from 'lucide-react';
 import { format } from 'date-fns';
 import { zhCN } from 'date-fns/locale';
 
 export default function Checkin() {
+  const navigate = useNavigate();
+  const { currentUser } = useAuthStore();
   const {
     allocationResults,
     checkinRecords,
     createCheckinRecord,
     updateCheckinStep,
     completeCheckin,
-    dormitories,
+    getStudentPreference,
   } = useDataStore();
 
-  const [studentId] = useState('202401001');
-  const [studentName] = useState('张明');
+  const studentId = currentUser?.studentId || currentUser?.id || '';
+  const studentName = currentUser?.name || '';
+
   const [checkinRecord, setCheckinRecord] = useState<CheckinRecord | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
+  const [showSuccess, setShowSuccess] = useState(false);
+  const autoStepRef = useRef(false);
 
-  const confirmedAllocation = useMemo(() => {
+  const confirmedAllocation = useMemo((): AllocationResult | undefined => {
     return allocationResults
       .filter((a) => a.studentId === studentId && a.status === 'confirmed')
-      .sort((a, b) => new Date(b.createTime).getTime() - new Date(a.createTime).getTime())[0];
+      .sort(
+        (a, b) =>
+          new Date(b.createTime).getTime() - new Date(a.createTime).getTime()
+      )[0];
   }, [allocationResults, studentId]);
 
-  const latestCheckinRecord = useMemo(() => {
+  const latestCheckinRecord = useMemo((): CheckinRecord | undefined => {
     return checkinRecords
       .filter((r) => r.studentId === studentId)
-      .sort((a, b) => new Date(b.checkinTime).getTime() - new Date(a.checkinTime).getTime())[0];
+      .sort(
+        (a, b) =>
+          new Date(b.checkinTime).getTime() - new Date(a.checkinTime).getTime()
+      )[0];
   }, [checkinRecords, studentId]);
+
+  const studentPref = useMemo(() => {
+    return studentId ? getStudentPreference(studentId) : undefined;
+  }, [studentId, getStudentPreference]);
+
+  const major =
+    studentPref?.major ||
+    currentUser?.department ||
+    checkinRecord?.major ||
+    '';
+  const grade =
+    studentPref?.grade || currentUser?.grade || checkinRecord?.grade || '';
 
   useEffect(() => {
     if (latestCheckinRecord) {
       setCheckinRecord(latestCheckinRecord);
-    } else if (confirmedAllocation) {
-      const record = createCheckinRecord(
-        confirmedAllocation,
-        '计算机科学与技术',
-        '2024级'
-      );
+      if (latestCheckinRecord.status === 'completed') {
+        setShowSuccess(true);
+      }
+    } else if (confirmedAllocation && !checkinRecord) {
+      const record = createCheckinRecord(confirmedAllocation, major, grade);
       setCheckinRecord(record);
     }
-  }, [confirmedAllocation, latestCheckinRecord, createCheckinRecord]);
+  }, [
+    confirmedAllocation,
+    latestCheckinRecord,
+    createCheckinRecord,
+    major,
+    grade,
+    checkinRecord,
+  ]);
+
+  useEffect(() => {
+    if (
+      !checkinRecord ||
+      checkinRecord.status === 'completed' ||
+      autoStepRef.current
+    )
+      return;
+
+    const completedSteps = checkinRecord.steps.filter((s) => s.completed).length;
+    if (completedSteps >= 4) return;
+
+    autoStepRef.current = true;
+    const timers: NodeJS.Timeout[] = [];
+
+    const stepDelays = [0, 2000, 4000];
+    stepDelays.forEach((delay, idx) => {
+      const stepId = idx + 2;
+      if (stepId <= 3) {
+        const timer = setTimeout(() => {
+          const current = useDataStore
+            .getState()
+            .checkinRecords.find((r) => r.id === checkinRecord.id);
+          if (current && current.status !== 'completed') {
+            updateCheckinStep(checkinRecord.id, stepId);
+            setCheckinRecord((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    steps: prev.steps.map((s) =>
+                      s.id <= stepId ? { ...s, completed: true } : s
+                    ),
+                  }
+                : null
+            );
+          }
+        }, delay);
+        timers.push(timer);
+      }
+    });
+
+    return () => {
+      timers.forEach(clearTimeout);
+      autoStepRef.current = false;
+    };
+  }, [checkinRecord?.id, updateCheckinStep, checkinRecord?.status]);
 
   const currentStep = useMemo(() => {
     if (!checkinRecord) return 0;
@@ -83,8 +160,15 @@ export default function Checkin() {
     if (nextStepId === 4) {
       completeCheckin(checkinRecord.id);
       setCheckinRecord((prev) =>
-        prev ? { ...prev, status: 'completed', steps: prev.steps.map((s) => ({ ...s, completed: true })) } : null
+        prev
+          ? {
+              ...prev,
+              status: 'completed',
+              steps: prev.steps.map((s) => ({ ...s, completed: true })),
+            }
+          : null
       );
+      setShowSuccess(true);
     } else {
       updateCheckinStep(checkinRecord.id, nextStepId);
       setCheckinRecord((prev) =>
@@ -104,12 +188,10 @@ export default function Checkin() {
 
   const handleReset = () => {
     if (!confirmedAllocation) return;
-    const record = createCheckinRecord(
-      confirmedAllocation,
-      '计算机科学与技术',
-      '2024级'
-    );
+    setShowSuccess(false);
+    const record = createCheckinRecord(confirmedAllocation, major, grade);
     setCheckinRecord(record);
+    autoStepRef.current = false;
   };
 
   const getStepIcon = (step: { id: number; completed: boolean }) => {
@@ -124,11 +206,49 @@ export default function Checkin() {
 
   const formatDate = (dateString: string) => {
     try {
-      return format(new Date(dateString), 'yyyy年MM月dd日 HH:mm', { locale: zhCN });
+      return format(new Date(dateString), 'yyyy年MM月dd日 HH:mm', {
+        locale: zhCN,
+      });
     } catch {
       return dateString;
     }
   };
+
+  if (!confirmedAllocation && !checkinRecord) {
+    return (
+      <div className="p-6">
+        <div className="mb-6">
+          <h1 className="text-2xl font-bold text-gray-900 dark:text-gray-100">
+            入住登记
+          </h1>
+          <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
+            完成入住手续，领取您的宿舍钥匙和门禁权限
+          </p>
+        </div>
+
+        <Card>
+          <Card.Content className="flex flex-col items-center justify-center py-16 text-center">
+            <div className="flex h-24 w-24 items-center justify-center rounded-full bg-amber-100 dark:bg-amber-900/30">
+              <AlertCircle className="h-12 w-12 text-amber-500" />
+            </div>
+            <p className="mt-6 text-lg font-medium text-gray-900 dark:text-gray-100">
+              请先完成宿舍分配
+            </p>
+            <p className="mt-2 max-w-md text-sm text-gray-500 dark:text-gray-400">
+              您还没有完成宿舍分配，请先前往宿舍分配页面完成智能匹配并确认入住
+            </p>
+            <Link
+              to="/allocation"
+              className="mt-8 flex items-center gap-2 rounded-xl bg-gradient-to-r from-primary-500 to-primary-600 px-8 py-3 font-medium text-white shadow-lg shadow-primary-500/30 transition-all hover:from-primary-600 hover:to-primary-700 hover:shadow-xl hover:shadow-primary-500/40"
+            >
+              前往宿舍分配
+              <ArrowRight className="h-5 w-5" />
+            </Link>
+          </Card.Content>
+        </Card>
+      </div>
+    );
+  }
 
   return (
     <div className="p-6">
@@ -140,22 +260,6 @@ export default function Checkin() {
           完成入住手续，领取您的宿舍钥匙和门禁权限
         </p>
       </div>
-
-      {!confirmedAllocation && !checkinRecord && (
-        <Card>
-          <Card.Content className="flex flex-col items-center justify-center py-16 text-center">
-            <div className="flex h-24 w-24 items-center justify-center rounded-full bg-amber-100 dark:bg-amber-900/30">
-              <AlertCircle className="h-12 w-12 text-amber-500" />
-            </div>
-            <p className="mt-6 text-lg font-medium text-gray-900 dark:text-gray-100">
-              暂无分配信息
-            </p>
-            <p className="mt-2 max-w-md text-sm text-gray-500 dark:text-gray-400">
-              您还没有完成宿舍分配，请先前往宿舍分配页面完成智能匹配并确认入住
-            </p>
-          </Card.Content>
-        </Card>
-      )}
 
       {(confirmedAllocation || checkinRecord) && (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
@@ -176,7 +280,10 @@ export default function Checkin() {
               <Card.Content className="space-y-6">
                 <div className="flex items-center gap-4 rounded-xl bg-gradient-to-r from-primary-50 to-blue-50 p-4 dark:from-primary-900/20 dark:to-blue-900/20">
                   <img
-                    src={checkinRecord?.studentAvatar || `https://api.dicebear.com/7.x/avataaars/svg?seed=${studentId}`}
+                    src={
+                      checkinRecord?.studentAvatar ||
+                      `https://api.dicebear.com/7.x/avataaars/svg?seed=${studentId}`
+                    }
                     alt={studentName}
                     className="h-16 w-16 rounded-full border-4 border-white shadow-md dark:border-gray-700"
                   />
@@ -189,10 +296,10 @@ export default function Checkin() {
                     </p>
                     <div className="mt-1 flex flex-wrap gap-2">
                       <span className="rounded-full bg-white px-2.5 py-0.5 text-xs font-medium text-primary-700 shadow-sm dark:bg-gray-800 dark:text-primary-400">
-                        {checkinRecord?.major || '计算机科学与技术'}
+                        {major || '未填写'}
                       </span>
                       <span className="rounded-full bg-white px-2.5 py-0.5 text-xs font-medium text-blue-700 shadow-sm dark:bg-gray-800 dark:text-blue-400">
-                        {checkinRecord?.grade || '2024级'}
+                        {grade || '未填写'}
                       </span>
                     </div>
                   </div>
@@ -208,7 +315,8 @@ export default function Checkin() {
                         楼栋
                       </p>
                       <p className="mt-0.5 font-semibold text-gray-900 dark:text-gray-100">
-                        {checkinRecord?.buildingName || confirmedAllocation?.buildingName}
+                        {checkinRecord?.buildingName ||
+                          confirmedAllocation?.buildingName}
                       </p>
                     </div>
                   </div>
@@ -222,7 +330,8 @@ export default function Checkin() {
                         房间号
                       </p>
                       <p className="mt-0.5 font-semibold text-gray-900 dark:text-gray-100">
-                        {checkinRecord?.roomNumber || confirmedAllocation?.roomNumber}
+                        {checkinRecord?.roomNumber ||
+                          confirmedAllocation?.roomNumber}
                       </p>
                     </div>
                   </div>
@@ -236,7 +345,8 @@ export default function Checkin() {
                         床位号
                       </p>
                       <p className="mt-0.5 font-semibold text-gray-900 dark:text-gray-100">
-                        {checkinRecord?.bedNumber || confirmedAllocation?.bedNumber}
+                        {checkinRecord?.bedNumber ||
+                          confirmedAllocation?.bedNumber}
                       </p>
                     </div>
                   </div>
@@ -250,7 +360,9 @@ export default function Checkin() {
                         入住时间
                       </p>
                       <p className="mt-0.5 font-semibold text-gray-900 dark:text-gray-100">
-                        {checkinRecord ? formatDate(checkinRecord.checkinTime) : formatDate(new Date().toISOString())}
+                        {checkinRecord
+                          ? formatDate(checkinRecord.checkinTime)
+                          : formatDate(new Date().toISOString())}
                       </p>
                     </div>
                   </div>
@@ -275,10 +387,12 @@ export default function Checkin() {
                     {checkinRecord?.steps.map((step, index) => {
                       const isActive = step.id === currentStep + 1;
                       const isCompleted = step.completed;
-                      const isLast = index === checkinRecord.steps.length - 1;
 
                       return (
-                        <div key={step.id} className="relative flex items-start gap-4">
+                        <div
+                          key={step.id}
+                          className="relative flex items-start gap-4"
+                        >
                           <div
                             className={cn(
                               'relative z-10 flex h-10 w-10 items-center justify-center rounded-full border-2 transition-all',
@@ -310,11 +424,14 @@ export default function Checkin() {
                                   已完成
                                 </span>
                               )}
-                              {isActive && checkinRecord.status === 'pending' && (
-                                <span className="rounded-full bg-primary-100 px-2 py-0.5 text-xs font-medium text-primary-700 dark:bg-primary-900/30 dark:text-primary-400">
-                                  进行中
-                                </span>
-                              )}
+                              {isActive &&
+                                checkinRecord.status === 'pending' &&
+                                !isCompleted && (
+                                  <span className="flex items-center gap-1 rounded-full bg-primary-100 px-2 py-0.5 text-xs font-medium text-primary-700 dark:bg-primary-900/30 dark:text-primary-400">
+                                    <Clock className="h-3 w-3 animate-pulse" />
+                                    进行中
+                                  </span>
+                                )}
                             </div>
                             <p className="mt-1 text-sm text-gray-500 dark:text-gray-400">
                               {step.id === 1 && '验证您的学生身份信息'}
@@ -329,7 +446,38 @@ export default function Checkin() {
                   </div>
                 </div>
 
-                {checkinRecord?.status === 'pending' && (
+                {showSuccess && checkinRecord?.status === 'completed' && (
+                  <div className="mt-8">
+                    <div className="flex items-center justify-center gap-3 rounded-xl border-2 border-green-200 bg-green-50 p-4 dark:border-green-800 dark:bg-green-900/20">
+                      <CheckCircle2 className="h-8 w-8 text-green-500" />
+                      <div>
+                        <p className="font-semibold text-green-800 dark:text-green-400">
+                          恭喜！您已完成入住登记
+                        </p>
+                        <p className="text-sm text-green-600 dark:text-green-500">
+                          欢迎入住您的新宿舍，祝您生活愉快！
+                        </p>
+                      </div>
+                    </div>
+                    <div className="mt-4 flex gap-3">
+                      <button
+                        onClick={() => navigate('/allocation')}
+                        className="flex flex-1 items-center justify-center gap-2 rounded-xl border-2 border-gray-200 px-6 py-3 font-medium text-gray-700 transition-all hover:border-gray-300 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-700"
+                      >
+                        返回分配页
+                      </button>
+                      <button
+                        onClick={handleReset}
+                        className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-primary-500 to-primary-600 px-6 py-3 font-medium text-white shadow-lg shadow-primary-500/30 transition-all hover:from-primary-600 hover:to-primary-700 hover:shadow-xl hover:shadow-primary-500/40"
+                      >
+                        <RefreshCw className="h-5 w-5" />
+                        重新办理
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {checkinRecord?.status === 'pending' && !showSuccess && (
                   <div className="mt-8 flex gap-3">
                     <button
                       onClick={handleNextStep}
@@ -352,29 +500,6 @@ export default function Checkin() {
                           <ChevronRight className="h-5 w-5" />
                         </>
                       )}
-                    </button>
-                  </div>
-                )}
-
-                {checkinRecord?.status === 'completed' && (
-                  <div className="mt-8">
-                    <div className="flex items-center justify-center gap-3 rounded-xl border-2 border-green-200 bg-green-50 p-4 dark:border-green-800 dark:bg-green-900/20">
-                      <CheckCircle2 className="h-8 w-8 text-green-500" />
-                      <div>
-                        <p className="font-semibold text-green-800 dark:text-green-400">
-                          恭喜！您已完成入住登记
-                        </p>
-                        <p className="text-sm text-green-600 dark:text-green-500">
-                          欢迎入住您的新宿舍，祝您生活愉快！
-                        </p>
-                      </div>
-                    </div>
-                    <button
-                      onClick={handleReset}
-                      className="mt-4 flex w-full items-center justify-center gap-2 rounded-xl border-2 border-gray-200 px-6 py-3 font-medium text-gray-700 transition-all hover:border-gray-300 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-700"
-                    >
-                      <RefreshCw className="h-5 w-5" />
-                      重新办理
                     </button>
                   </div>
                 )}

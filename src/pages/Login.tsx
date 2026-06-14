@@ -10,10 +10,10 @@ type FormErrors = {
 };
 
 const testAccounts = [
-  { role: '系统管理员', username: '系统管理员', password: '123456', icon: UserCog, color: 'text-purple-400' },
-  { role: '宿舍管理员', username: '张宿管', password: '123456', icon: Building2, color: 'text-blue-400' },
-  { role: '辅导员', username: '李辅导员', password: '123456', icon: Users, color: 'text-green-400' },
-  { role: '学生', username: '王学生', password: '123456', icon: GraduationCap, color: 'text-orange-400' },
+  { role: '系统管理员', username: 'admin1', password: '123456', icon: UserCog, color: 'text-purple-400' },
+  { role: '宿舍管理员', username: 'dormadmin1', password: '123456', icon: Building2, color: 'text-blue-400' },
+  { role: '辅导员', username: 'counselor1', password: '123456', icon: Users, color: 'text-green-400' },
+  { role: '学生', username: 'student1', password: '123456', icon: GraduationCap, color: 'text-orange-400' },
 ];
 
 export default function Login() {
@@ -79,13 +79,27 @@ export default function Login() {
     }
   };
 
-  const handleAccountClick = (index: number) => {
+  const handleAccountClick = async (index: number) => {
     const account = testAccounts[index];
     setUsername(account.username);
     setPassword(account.password);
     setSelectedAccount(index);
     setErrors({});
     setLoginError('');
+
+    setIsLoading(true);
+    try {
+      const success = await login(account.username, account.password);
+      if (success) {
+        navigate(from, { replace: true });
+      } else {
+        setLoginError('用户名或密码错误，请重试');
+      }
+    } catch (error) {
+      setLoginError('登录失败，请稍后重试');
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   return (
