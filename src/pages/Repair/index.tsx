@@ -159,38 +159,19 @@ export default function Repair() {
   const myDormInfo = useMemo(() => {
     if (!currentUser) return null;
     const uid = currentUser.studentId || currentUser.id;
-    const confirmedAlloc = allocationResults.find(
-      a => a.studentId === uid && a.status === 'confirmed'
+
+    const hasCompletedCheckout = checkoutApps.some(
+      (c) => c.studentId === uid && c.status === 'completed'
     );
+    if (hasCompletedCheckout) return null;
+
+    const confirmedAlloc = allocationResults
+      .filter(a => a.studentId === uid && a.status === 'confirmed')
+      .sort((a, b) => new Date(b.createTime).getTime() - new Date(a.createTime).getTime())[0];
     if (confirmedAlloc) {
       return {
         building: confirmedAlloc.buildingName,
         roomNumber: confirmedAlloc.roomNumber,
-      };
-    }
-    const activeCheckout = checkoutApps.find(
-      c => c.studentId === uid && c.status !== 'completed'
-    );
-    if (activeCheckout) {
-      return {
-        building: activeCheckout.building,
-        roomNumber: activeCheckout.roomNumber,
-      };
-    }
-    const completedCheckout = checkoutApps.find(
-      c => c.studentId === uid && c.status === 'completed'
-    );
-    if (completedCheckout) {
-      return {
-        building: completedCheckout.building,
-        roomNumber: completedCheckout.roomNumber,
-      };
-    }
-    const anyAlloc = allocationResults.find(a => a.studentId === uid);
-    if (anyAlloc) {
-      return {
-        building: anyAlloc.buildingName,
-        roomNumber: anyAlloc.roomNumber,
       };
     }
     return null;
@@ -212,6 +193,11 @@ export default function Repair() {
     const createTime = new Date(order.createTime).getTime();
     const now = Date.now();
     return now - createTime > threshold;
+  };
+
+  const isAssignedWorker = (order: RepairOrder) => {
+    if (!currentUser) return false;
+    return order.workerId === currentUser.id || order.assignedWorker === currentUser.name;
   };
 
   const myOrders = useMemo(() => {
@@ -287,6 +273,10 @@ export default function Repair() {
 
   const handleAcceptOrder = (order: RepairOrder) => {
     if (!currentUser) return;
+    if (!isAssignedWorker(order)) {
+      alert(`该工单已派给${order.assignedWorker}，只有该维修员本人才能接单`);
+      return;
+    }
     updateRepairOrder(order.id, {
       status: 'accepted',
       acceptTime: new Date().toISOString().replace('T', ' ').substring(0, 19),
@@ -297,6 +287,11 @@ export default function Repair() {
   const handleCompleteOrder = (order: RepairOrder) => {
     if (!repairNote) {
       alert('请填写维修备注');
+      return;
+    }
+    if (!currentUser) return;
+    if (!isAssignedWorker(order)) {
+      alert(`该工单由${order.assignedWorker}负责处理，只有该维修员本人才能完成`);
       return;
     }
     updateRepairOrder(order.id, {
@@ -680,33 +675,66 @@ export default function Repair() {
         footer={
           <div className="flex justify-end gap-3">
             {selectedOrder.status === 'assigned' && (
-              isAdmin || currentUser?.name === selectedOrder.assignedWorker
-            ) && (
-              <button
-                onClick={() => handleAcceptOrder(selectedOrder)}
-                className="rounded-xl bg-primary-500 px-6 py-2.5 font-medium text-white hover:bg-primary-600"
-              >
-                {selectedOrder.assignedWorker} 接单
-              </button>
+              isAssignedWorker(selectedOrder) ? (
+                <button
+                  onClick={() => handleAcceptOrder(selectedOrder)}
+                  className="rounded-xl bg-primary-500 px-6 py-2.5 font-medium text-white hover:bg-primary-600"
+                >
+                  {selectedOrder.assignedWorker} 接单
+                </button>
+              ) : isAdmin ? (
+                <div className="relative group">
+                  <button
+                    disabled
+                    className="rounded-xl bg-gray-400 px-6 py-2.5 font-medium text-white cursor-not-allowed opacity-60"
+                  >
+                    {selectedOrder.assignedWorker} 接单
+                  </button>
+                  <div className="absolute bottom-full mb-2 left-1/2 transform -translate-x-1/2 hidden group-hover:block bg-gray-800 text-white text-xs px-3 py-2 rounded-lg whitespace-nowrap z-50">
+                    仅被派单的维修员本人操作
+                  </div>
+                </div>
+              ) : null
             )}
             {selectedOrder.status === 'accepted' && (
-              isAdmin || currentUser?.name === selectedOrder.assignedWorker
-            ) && (
-              <div className="flex flex-col gap-3 w-full">
-                <textarea
-                  value={repairNote}
-                  onChange={(e) => setRepairNote(e.target.value)}
-                  placeholder="请填写维修备注..."
-                  rows={2}
-                  className="w-full rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-gray-700 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500/20 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 resize-none"
-                />
-                <button
-                  onClick={() => handleCompleteOrder(selectedOrder)}
-                  className="rounded-xl bg-green-500 px-6 py-2.5 font-medium text-white hover:bg-green-600"
-                >
-                  完成维修
-                </button>
-              </div>
+              isAssignedWorker(selectedOrder) ? (
+                <div className="flex flex-col gap-3 w-full">
+                  <textarea
+                    value={repairNote}
+                    onChange={(e) => setRepairNote(e.target.value)}
+                    placeholder="请填写维修备注..."
+                    rows={2}
+                    className="w-full rounded-xl border border-gray-200 bg-white px-4 py-2.5 text-gray-700 focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500/20 dark:border-gray-600 dark:bg-gray-800 dark:text-gray-200 resize-none"
+                  />
+                  <button
+                    onClick={() => handleCompleteOrder(selectedOrder)}
+                    className="rounded-xl bg-green-500 px-6 py-2.5 font-medium text-white hover:bg-green-600"
+                  >
+                    完成维修
+                  </button>
+                </div>
+              ) : isAdmin ? (
+                <div className="flex flex-col gap-3 w-full">
+                  <textarea
+                    value={repairNote}
+                    disabled
+                    placeholder="请填写维修备注..."
+                    rows={2}
+                    className="w-full rounded-xl border border-gray-200 bg-gray-100 px-4 py-2.5 text-gray-500 resize-none cursor-not-allowed dark:bg-gray-700 dark:text-gray-500"
+                  />
+                  <div className="relative group">
+                    <button
+                      disabled
+                      className="w-full rounded-xl bg-gray-400 px-6 py-2.5 font-medium text-white cursor-not-allowed opacity-60"
+                    >
+                      完成维修
+                    </button>
+                    <div className="absolute bottom-full mb-2 left-1/2 transform -translate-x-1/2 hidden group-hover:block bg-gray-800 text-white text-xs px-3 py-2 rounded-lg whitespace-nowrap z-50">
+                      仅被派单的维修员本人操作
+                    </div>
+                  </div>
+                </div>
+              ) : null
             )}
             {currentUser?.role === 'student' && selectedOrder.status === 'completed' && !selectedOrder.rating && (
               <div className="flex flex-col gap-3 w-full">

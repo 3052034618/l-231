@@ -87,9 +87,9 @@ export default function CheckoutPage() {
     if (!currentUser) return null;
     const sid = currentUser.studentId || currentUser.id;
 
-    const activeAllocation = allocationResults.find(
-      (a) => a.studentId === sid && a.status === 'confirmed'
-    );
+    const activeAllocation = allocationResults
+      .filter(a => a.studentId === sid && a.status === 'confirmed')
+      .sort((a, b) => new Date(b.createTime).getTime() - new Date(a.createTime).getTime())[0];
     if (!activeAllocation) return null;
 
     return {
@@ -502,7 +502,9 @@ export default function CheckoutPage() {
                   <button
                     onClick={() => {
                       setSelectedApp(row);
-                      setInspectionItems(row.inspectionItems);
+                      setInspectionItems(row.inspectionItems && row.inspectionItems.length > 0
+                        ? row.inspectionItems
+                        : defaultInspectionItems.map(i => ({...i})));
                       setRefundMethod(row.refundMethod as '银行卡' | '支付宝' | '微信');
                       setShowSettleModal(true);
                     }}
@@ -719,7 +721,7 @@ export default function CheckoutPage() {
               </div>
               <div className="flex items-center justify-between">
                 <span className="text-gray-500 dark:text-gray-400">损坏赔偿</span>
-                <span className="font-medium text-red-500">-¥{selectedApp.compensationAmount.toFixed(2)}</span>
+                <span className="font-medium text-red-500">-¥{totalCompensation.toFixed(2)}</span>
               </div>
               <div className="border-t border-gray-200 pt-3 dark:border-gray-700">
                 <div className="flex items-center justify-between">

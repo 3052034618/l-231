@@ -93,20 +93,29 @@ export default function UtilityPage() {
     if (!currentUser) return null;
     const sid = currentUser.studentId || currentUser.id;
 
-    const hasCompletedCheckout = checkoutApps.some(
-      (c) => c.studentId === sid && c.status === 'completed'
-    );
-    if (hasCompletedCheckout) return null;
+    const completedCheckouts = checkoutApps
+      .filter((c) => c.studentId === sid && c.status === 'completed')
+      .sort((a, b) => new Date(b.applyDate).getTime() - new Date(a.applyDate).getTime());
+    const latestCheckout = completedCheckouts[0];
+    const latestCheckoutTime = latestCheckout ? new Date(latestCheckout.applyDate).getTime() : 0;
 
-    const activeAllocation = allocationResults.find(
-      (a) => a.studentId === sid && a.status === 'confirmed'
-    );
-    if (!activeAllocation) return null;
+    const confirmedAllocations = allocationResults
+      .filter((a) => a.studentId === sid && a.status === 'confirmed')
+      .sort((a, b) => new Date(b.createTime).getTime() - new Date(a.createTime).getTime());
+    const latestAllocation = confirmedAllocations[0];
 
-    return {
-      building: activeAllocation.buildingName,
-      roomNumber: activeAllocation.roomNumber,
-    };
+    if (latestAllocation) {
+      const allocTime = new Date(latestAllocation.createTime).getTime();
+      if (allocTime > latestCheckoutTime) {
+        return {
+          building: latestAllocation.buildingName,
+          roomNumber: latestAllocation.roomNumber,
+        };
+      }
+      return null;
+    }
+
+    return null;
   }, [currentUser, allocationResults, checkoutApps]);
 
   const myBills = useMemo(() => {
