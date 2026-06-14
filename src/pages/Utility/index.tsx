@@ -1,4 +1,5 @@
 import { useState, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import ReactECharts from 'echarts-for-react';
 import {
   FileText,
@@ -16,6 +17,7 @@ import {
   Plus,
   BarChart3,
   TrendingUp,
+  ArrowRight,
 } from 'lucide-react';
 import { cn } from '@/lib/utils';
 import Card from '@/components/ui/Card';
@@ -67,7 +69,8 @@ function generateBuildingUsageData() {
 
 export default function UtilityPage() {
   const { currentUser } = useAuthStore();
-  const { utilityBills, dormitories, addUtilityBill, updateUtilityBill } = useDataStore();
+  const { utilityBills, dormitories, addUtilityBill, updateUtilityBill, allocationResults, checkinRecords, checkoutApps } = useDataStore();
+  const navigate = useNavigate();
   const isAdmin = currentUser?.role === 'admin' || currentUser?.role === 'dorm_admin';
   const [activeTab, setActiveTab] = useState<TabType>(isAdmin ? 'bills' : 'bills');
   const [selectedMonth, setSelectedMonth] = useState('all');
@@ -86,14 +89,36 @@ export default function UtilityPage() {
     return Array.from(ms).sort().reverse();
   }, [utilityBills]);
 
+  const myDormInfo = useMemo(() => {
+    if (!currentUser) return null;
+    const sid = currentUser.studentId || currentUser.id;
+
+    const hasCompletedCheckout = checkoutApps.some(
+      (c) => c.studentId === sid && c.status === 'completed'
+    );
+    if (hasCompletedCheckout) return null;
+
+    const activeAllocation = allocationResults.find(
+      (a) => a.studentId === sid && a.status === 'confirmed'
+    );
+    if (!activeAllocation) return null;
+
+    return {
+      building: activeAllocation.buildingName,
+      roomNumber: activeAllocation.roomNumber,
+    };
+  }, [currentUser, allocationResults, checkoutApps]);
+
   const myBills = useMemo(() => {
-    if (!currentUser) return [];
-    let bills = utilityBills.filter((b) => b.roomNumber === '101' && b.building === '梅园');
+    if (!currentUser || !myDormInfo) return [];
+    let bills = utilityBills.filter(
+      (b) => b.roomNumber === myDormInfo.roomNumber && b.building === myDormInfo.building
+    );
     if (selectedMonth !== 'all') {
       bills = bills.filter((b) => b.month === selectedMonth);
     }
     return bills.sort((a, b) => b.month.localeCompare(a.month));
-  }, [currentUser, selectedMonth, utilityBills]);
+  }, [currentUser, selectedMonth, utilityBills, myDormInfo]);
 
   const allBills = useMemo(() => {
     let bills = [...utilityBills];
@@ -429,120 +454,142 @@ export default function UtilityPage() {
 
       {activeTab === 'bills' && (
         <div className="space-y-6">
-          {myBills.length === 0 ? (
+          {!myDormInfo ? (
             <Card>
-              <Card.Content className="py-12 text-center">
+              <Card.Content className="py-12 text-center space-y-4">
                 <FileText className="mx-auto h-12 w-12 text-gray-300" />
-                <p className="mt-4 text-gray-500">暂无账单记录</p>
+                <div>
+                  <p className="text-lg font-semibold text-gray-700 dark:text-gray-300">暂无入住信息</p>
+                  <p className="mt-2 text-sm text-gray-500">完成宿舍分配后才能查看水电账单</p>
+                </div>
+                <button
+                  onClick={() => navigate('/allocation')}
+                  className="inline-flex items-center gap-2 rounded-xl bg-primary-500 px-6 py-2.5 text-sm font-medium text-white transition-colors hover:bg-primary-600"
+                >
+                  前往宿舍分配
+                  <ArrowRight className="h-4 w-4" />
+                </button>
               </Card.Content>
             </Card>
           ) : (
-            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-              {myBills.map((bill) => {
-                const daysOverdue = getDaysOverdue(bill.dueDate);
-                const isOverdue = bill.status === 'overdue';
-                const isHighRisk = isOverdue && daysOverdue > 15;
+            <>
+              <p className="text-sm text-gray-500">当前寝室：{myDormInfo.building} {myDormInfo.roomNumber}室</p>
+              {myBills.length === 0 ? (
+                <Card>
+                  <Card.Content className="py-12 text-center">
+                    <FileText className="mx-auto h-12 w-12 text-gray-300" />
+                    <p className="mt-4 text-gray-500">暂无账单记录</p>
+                  </Card.Content>
+                </Card>
+              ) : (
+                <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+                  {myBills.map((bill) => {
+                    const daysOverdue = getDaysOverdue(bill.dueDate);
+                    const isOverdue = bill.status === 'overdue';
+                    const isHighRisk = isOverdue && daysOverdue > 15;
 
-                return (
-                  <Card
-                    key={bill.id}
-                    className={cn(
-                      'transition-all',
-                      isHighRisk && 'border-red-300 ring-2 ring-red-100 dark:border-red-700 dark:ring-red-900/30',
-                      isOverdue && !isHighRisk && 'border-amber-300 dark:border-amber-700'
-                    )}
-                    hover
-                  >
-                    <Card.Header>
-                      <Card.Title className="flex items-center gap-2">
-                        <Calendar className="h-5 w-5 text-primary-500" />
-                        {bill.month}
-                      </Card.Title>
-                      <StatusBadge
-                        status={statusMap[bill.status].type}
-                        text={statusMap[bill.status].text}
-                      />
-                    </Card.Header>
-                    <Card.Content className="space-y-4">
-                      <div className="grid grid-cols-2 gap-4">
-                        <div className="flex items-center gap-2">
-                          <div className="flex h-10 w-10 items-center justify-center rounded-full bg-amber-50 text-amber-500 dark:bg-amber-900/20">
-                            <Zap className="h-5 w-5" />
-                          </div>
-                          <div>
-                            <p className="text-xs text-gray-500 dark:text-gray-400">用电量</p>
-                            <p className="font-semibold text-gray-900 dark:text-gray-100">
-                              {bill.electricityUsage.toFixed(1)}度
-                            </p>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <div className="flex h-10 w-10 items-center justify-center rounded-full bg-blue-50 text-blue-500 dark:bg-blue-900/20">
-                            <Droplets className="h-5 w-5" />
-                          </div>
-                          <div>
-                            <p className="text-xs text-gray-500 dark:text-gray-400">用水量</p>
-                            <p className="font-semibold text-gray-900 dark:text-gray-100">
-                              {bill.waterUsage.toFixed(1)}吨
-                            </p>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="space-y-2 rounded-xl bg-gray-50 p-4 dark:bg-gray-700/50">
-                        <div className="flex justify-between text-sm">
-                          <span className="text-gray-500 dark:text-gray-400">电费</span>
-                          <span className="font-medium text-gray-900 dark:text-gray-100">
-                            ¥{bill.electricityCost.toFixed(2)}
-                          </span>
-                        </div>
-                        <div className="flex justify-between text-sm">
-                          <span className="text-gray-500 dark:text-gray-400">水费</span>
-                          <span className="font-medium text-gray-900 dark:text-gray-100">
-                            ¥{bill.waterCost.toFixed(2)}
-                          </span>
-                        </div>
-                        <div className="border-t border-gray-200 pt-2 dark:border-gray-600">
-                          <div className="flex justify-between">
-                            <span className="font-medium text-gray-700 dark:text-gray-300">总计</span>
-                            <span className="text-lg font-bold text-primary-600 dark:text-primary-400">
-                              ¥{bill.totalCost.toFixed(2)}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="flex items-center justify-between text-xs text-gray-500 dark:text-gray-400">
-                        <div className="flex items-center gap-1">
-                          <Clock className="h-3 w-3" />
-                          截止：{new Date(bill.dueDate).toLocaleDateString('zh-CN')}
-                        </div>
-                        {isOverdue && (
-                          <span className="text-red-500">逾期{daysOverdue}天</span>
+                    return (
+                      <Card
+                        key={bill.id}
+                        className={cn(
+                          'transition-all',
+                          isHighRisk && 'border-red-300 ring-2 ring-red-100 dark:border-red-700 dark:ring-red-900/30',
+                          isOverdue && !isHighRisk && 'border-amber-300 dark:border-amber-700'
                         )}
-                      </div>
-                    </Card.Content>
-                    <Card.Footer>
-                      {(bill.status === 'pending' || bill.status === 'overdue') && (
-                        <button
-                          onClick={() => handlePayment(bill)}
-                          className="flex w-full items-center justify-center gap-2 rounded-xl bg-primary-500 py-2.5 text-sm font-medium text-white transition-colors hover:bg-primary-600"
-                        >
-                          <CreditCard className="h-4 w-4" />
-                          立即缴费
-                        </button>
-                      )}
-                      {bill.status === 'paid' && bill.paidDate && (
-                        <div className="flex w-full items-center justify-center gap-2 text-sm text-green-600 dark:text-green-400">
-                          <CheckCircle className="h-4 w-4" />
-                          已缴费 · {new Date(bill.paidDate).toLocaleDateString('zh-CN')}
-                        </div>
-                      )}
-                    </Card.Footer>
-                  </Card>
-                );
-              })}
-            </div>
+                        hover
+                      >
+                        <Card.Header>
+                          <Card.Title className="flex items-center gap-2">
+                            <Calendar className="h-5 w-5 text-primary-500" />
+                            {bill.month}
+                          </Card.Title>
+                          <StatusBadge
+                            status={statusMap[bill.status].type}
+                            text={statusMap[bill.status].text}
+                          />
+                        </Card.Header>
+                        <Card.Content className="space-y-4">
+                          <div className="grid grid-cols-2 gap-4">
+                            <div className="flex items-center gap-2">
+                              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-amber-50 text-amber-500 dark:bg-amber-900/20">
+                                <Zap className="h-5 w-5" />
+                              </div>
+                              <div>
+                                <p className="text-xs text-gray-500 dark:text-gray-400">用电量</p>
+                                <p className="font-semibold text-gray-900 dark:text-gray-100">
+                                  {bill.electricityUsage.toFixed(1)}度
+                                </p>
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <div className="flex h-10 w-10 items-center justify-center rounded-full bg-blue-50 text-blue-500 dark:bg-blue-900/20">
+                                <Droplets className="h-5 w-5" />
+                              </div>
+                              <div>
+                                <p className="text-xs text-gray-500 dark:text-gray-400">用水量</p>
+                                <p className="font-semibold text-gray-900 dark:text-gray-100">
+                                  {bill.waterUsage.toFixed(1)}吨
+                                </p>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="space-y-2 rounded-xl bg-gray-50 p-4 dark:bg-gray-700/50">
+                            <div className="flex justify-between text-sm">
+                              <span className="text-gray-500 dark:text-gray-400">电费</span>
+                              <span className="font-medium text-gray-900 dark:text-gray-100">
+                                ¥{bill.electricityCost.toFixed(2)}
+                              </span>
+                            </div>
+                            <div className="flex justify-between text-sm">
+                              <span className="text-gray-500 dark:text-gray-400">水费</span>
+                              <span className="font-medium text-gray-900 dark:text-gray-100">
+                                ¥{bill.waterCost.toFixed(2)}
+                              </span>
+                            </div>
+                            <div className="border-t border-gray-200 pt-2 dark:border-gray-600">
+                              <div className="flex justify-between">
+                                <span className="font-medium text-gray-700 dark:text-gray-300">总计</span>
+                                <span className="text-lg font-bold text-primary-600 dark:text-primary-400">
+                                  ¥{bill.totalCost.toFixed(2)}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center justify-between text-xs text-gray-500 dark:text-gray-400">
+                            <div className="flex items-center gap-1">
+                              <Clock className="h-3 w-3" />
+                              截止：{new Date(bill.dueDate).toLocaleDateString('zh-CN')}
+                            </div>
+                            {isOverdue && (
+                              <span className="text-red-500">逾期{daysOverdue}天</span>
+                            )}
+                          </div>
+                        </Card.Content>
+                        <Card.Footer>
+                          {(bill.status === 'pending' || bill.status === 'overdue') && (
+                            <button
+                              onClick={() => handlePayment(bill)}
+                              className="flex w-full items-center justify-center gap-2 rounded-xl bg-primary-500 py-2.5 text-sm font-medium text-white transition-colors hover:bg-primary-600"
+                            >
+                              <CreditCard className="h-4 w-4" />
+                              立即缴费
+                            </button>
+                          )}
+                          {bill.status === 'paid' && bill.paidDate && (
+                            <div className="flex w-full items-center justify-center gap-2 text-sm text-green-600 dark:text-green-400">
+                              <CheckCircle className="h-4 w-4" />
+                              已缴费 · {new Date(bill.paidDate).toLocaleDateString('zh-CN')}
+                            </div>
+                          )}
+                        </Card.Footer>
+                      </Card>
+                    );
+                  })}
+                </div>
+              )}
+            </>
           )}
 
           <Card>

@@ -82,7 +82,7 @@ const assignWorker = (faultType: RepairOrder['faultType']) => {
 const generateId = () => Math.random().toString(36).substring(2, 11);
 
 export default function Repair() {
-  const { repairOrders, dormitories, addRepairOrder, updateRepairOrder } = useDataStore();
+  const { repairOrders, dormitories, addRepairOrder, updateRepairOrder, allocationResults, checkoutApps } = useDataStore();
   const { currentUser, hasPermission } = useAuthStore();
   const isAdmin = currentUser?.role === 'admin' || currentUser?.role === 'dorm_admin';
   const [activeTab, setActiveTab] = useState('apply');
@@ -155,6 +155,56 @@ export default function Repair() {
       .filter(d => d.buildingName === formData.building)
       .map(d => d.roomNumber);
   }, [dormitories, formData.building]);
+
+  const myDormInfo = useMemo(() => {
+    if (!currentUser) return null;
+    const uid = currentUser.studentId || currentUser.id;
+    const confirmedAlloc = allocationResults.find(
+      a => a.studentId === uid && a.status === 'confirmed'
+    );
+    if (confirmedAlloc) {
+      return {
+        building: confirmedAlloc.buildingName,
+        roomNumber: confirmedAlloc.roomNumber,
+      };
+    }
+    const activeCheckout = checkoutApps.find(
+      c => c.studentId === uid && c.status !== 'completed'
+    );
+    if (activeCheckout) {
+      return {
+        building: activeCheckout.building,
+        roomNumber: activeCheckout.roomNumber,
+      };
+    }
+    const completedCheckout = checkoutApps.find(
+      c => c.studentId === uid && c.status === 'completed'
+    );
+    if (completedCheckout) {
+      return {
+        building: completedCheckout.building,
+        roomNumber: completedCheckout.roomNumber,
+      };
+    }
+    const anyAlloc = allocationResults.find(a => a.studentId === uid);
+    if (anyAlloc) {
+      return {
+        building: anyAlloc.buildingName,
+        roomNumber: anyAlloc.roomNumber,
+      };
+    }
+    return null;
+  }, [currentUser, allocationResults, checkoutApps]);
+
+  useEffect(() => {
+    if (myDormInfo && !formData.building && !formData.roomNumber) {
+      setFormData(prev => ({
+        ...prev,
+        building: myDormInfo.building,
+        roomNumber: myDormInfo.roomNumber,
+      }));
+    }
+  }, [myDormInfo, formData.building, formData.roomNumber]);
 
   const checkIsEscalated = (order: RepairOrder) => {
     if (order.isEscalated) return true;
@@ -240,8 +290,6 @@ export default function Repair() {
     updateRepairOrder(order.id, {
       status: 'accepted',
       acceptTime: new Date().toISOString().replace('T', ' ').substring(0, 19),
-      assignedWorker: currentUser.name,
-      workerId: currentUser.id,
     });
     setDetailModalOpen(false);
   };
@@ -631,15 +679,19 @@ export default function Repair() {
         size="lg"
         footer={
           <div className="flex justify-end gap-3">
-            {currentUser?.role === 'dorm_admin' && selectedOrder.status === 'assigned' && (
+            {selectedOrder.status === 'assigned' && (
+              isAdmin || currentUser?.name === selectedOrder.assignedWorker
+            ) && (
               <button
                 onClick={() => handleAcceptOrder(selectedOrder)}
                 className="rounded-xl bg-primary-500 px-6 py-2.5 font-medium text-white hover:bg-primary-600"
               >
-                接单
+                {selectedOrder.assignedWorker} 接单
               </button>
             )}
-            {currentUser?.role === 'dorm_admin' && selectedOrder.status === 'accepted' && (
+            {selectedOrder.status === 'accepted' && (
+              isAdmin || currentUser?.name === selectedOrder.assignedWorker
+            ) && (
               <div className="flex flex-col gap-3 w-full">
                 <textarea
                   value={repairNote}

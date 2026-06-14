@@ -1,4 +1,5 @@
 import { useState, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
 import {
   LogOut,
   ListChecks,
@@ -67,7 +68,8 @@ const statusMap: Record<CheckoutApplication['status'], { text: string; type: 'su
 
 export default function CheckoutPage() {
   const { currentUser } = useAuthStore();
-  const { checkoutApps, updateCheckoutApp, addCheckoutApp, dormitories, updateDormitory } = useDataStore();
+  const { checkoutApps, updateCheckoutApp, addCheckoutApp, dormitories, updateDormitory, allocationResults } = useDataStore();
+  const navigate = useNavigate();
   const isAdmin = currentUser?.role === 'admin' || currentUser?.role === 'dorm_admin';
   const [activeTab, setActiveTab] = useState<TabType>(isAdmin ? 'list' : 'apply');
 
@@ -80,6 +82,21 @@ export default function CheckoutPage() {
   const [showSettleModal, setShowSettleModal] = useState(false);
   const [refundMethod, setRefundMethod] = useState<'银行卡' | '支付宝' | '微信'>('银行卡');
   const [showSuccessModal, setShowSuccessModal] = useState(false);
+
+  const myDormInfo = useMemo(() => {
+    if (!currentUser) return null;
+    const sid = currentUser.studentId || currentUser.id;
+
+    const activeAllocation = allocationResults.find(
+      (a) => a.studentId === sid && a.status === 'confirmed'
+    );
+    if (!activeAllocation) return null;
+
+    return {
+      building: activeAllocation.buildingName,
+      roomNumber: activeAllocation.roomNumber,
+    };
+  }, [currentUser, allocationResults]);
 
   const myApplications = useMemo(() => {
     if (!currentUser) return [];
@@ -98,12 +115,13 @@ export default function CheckoutPage() {
 
   const handleSubmitApplication = () => {
     if (!selectedReason || !checkoutDate) return;
+    if (!myDormInfo) return;
 
     const newApp: Omit<CheckoutApplication, 'id'> = {
       studentId: currentUser?.studentId || '',
       studentName: currentUser?.name || '',
-      building: '1号楼',
-      roomNumber: '101',
+      building: myDormInfo?.building || '',
+      roomNumber: myDormInfo?.roomNumber || '',
       applyDate: new Date().toISOString().split('T')[0],
       status: 'pending',
       inspectionItems: [],
@@ -163,10 +181,10 @@ export default function CheckoutPage() {
         updateDormitory(dorm.id, {
           beds: dorm.beds.map((b) =>
             b.id === bed.id
-              ? { ...b, isOccupied: false, studentId: undefined, studentName: undefined, checkInDate: undefined }
+              ? { ...b, isOccupied: false, studentId: undefined, studentName: undefined, checkInDate: undefined, isLocked: false }
               : b
           ),
-          occupiedBeds: dorm.occupiedBeds - 1,
+          occupiedBeds: Math.max(0, dorm.occupiedBeds - 1),
         });
       }
     }
@@ -266,7 +284,24 @@ export default function CheckoutPage() {
       <Card.Content className="space-y-6">
         {renderStepIndicator()}
 
-        {currentStep === 1 && (
+        {currentStep === 1 && !myDormInfo && (
+          <div className="py-8 text-center space-y-4">
+            <Building className="mx-auto h-12 w-12 text-gray-300" />
+            <div>
+              <p className="text-lg font-semibold text-gray-700 dark:text-gray-300">尚未分配寝室，无法申请退宿</p>
+              <p className="mt-2 text-sm text-gray-500">请先完成宿舍分配</p>
+            </div>
+            <button
+              onClick={() => navigate('/allocation')}
+              className="inline-flex items-center gap-2 rounded-xl bg-primary-500 px-6 py-2.5 text-sm font-medium text-white transition-colors hover:bg-primary-600"
+            >
+              前往宿舍分配
+              <ArrowRight className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+
+        {currentStep === 1 && myDormInfo && (
           <div className="space-y-6">
             <div className="grid gap-4 md:grid-cols-2">
               <div>
@@ -284,7 +319,7 @@ export default function CheckoutPage() {
                   入住信息
                 </label>
                 <div className="mt-1 rounded-xl border border-gray-200 bg-gray-50 px-4 py-2.5 text-gray-700 dark:border-gray-700 dark:bg-gray-700/50 dark:text-gray-300">
-                  1号楼 101室
+                  {myDormInfo?.building || '---'} {myDormInfo?.roomNumber || '---'}室
                 </div>
               </div>
             </div>

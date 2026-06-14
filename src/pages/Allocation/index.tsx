@@ -86,6 +86,7 @@ export default function Allocation() {
   const [isMatching, setIsMatching] = useState(false);
   const [allocationResult, setAllocationResult] = useState<AllocationResult | null>(null);
   const [countdown, setCountdown] = useState<number>(0);
+  const [matchError, setMatchError] = useState<string | null>(null);
   const hasExpiredRef = useRef(false);
 
   const latestAllocation = useMemo(() => {
@@ -194,6 +195,7 @@ export default function Allocation() {
     addStudentPreference(preference);
 
     setIsMatching(true);
+    setMatchError(null);
     hasExpiredRef.current = false;
 
     await new Promise((resolve) => setTimeout(resolve, 2000));
@@ -205,7 +207,8 @@ export default function Allocation() {
       const now = Date.now();
       setCountdown(Math.max(0, Math.floor((expireTime - now) / 1000)));
     } catch (error) {
-      console.error('匹配失败:', error);
+      const msg = error instanceof Error ? error.message : '匹配失败，请稍后再试';
+      setMatchError(msg);
     } finally {
       setIsMatching(false);
     }
@@ -277,6 +280,18 @@ export default function Allocation() {
           填写您的生活偏好，我们将为您智能匹配最合适的室友和房间
         </p>
       </div>
+
+      {matchError && (
+        <div className="mb-6 flex items-center gap-3 rounded-2xl border border-orange-200 bg-orange-50 p-4 dark:border-orange-900/50 dark:bg-orange-900/20">
+          <AlertTriangle className="h-6 w-6 text-orange-500 flex-shrink-0" />
+          <div>
+            <p className="font-semibold text-orange-700 dark:text-orange-400">暂无可用床位</p>
+            <p className="text-sm text-orange-600 dark:text-orange-300">
+              {matchError}。您可以稍后再来尝试，或联系宿管中心咨询。
+            </p>
+          </div>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <Card className="h-fit">
